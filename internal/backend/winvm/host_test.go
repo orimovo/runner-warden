@@ -232,3 +232,27 @@ func TestHostRunsSeveralJobs(t *testing.T) {
 		t.Fatal("a freed slot takes the next job")
 	}
 }
+
+func TestKeepWorkOnlyWhereOneJobRuns(t *testing.T) {
+	f := newHostFixture(t)
+	f.pool.cfg.Windows.KeepWork = true
+	// A VM runs one job: its work folder stays, the same for every runner.
+	if got := f.pool.WorkFolder("a", "rw-h1-1"); got != `C:\rw\_work` || got != f.pool.WorkFolder("a", "rw-h1-2") {
+		t.Fatalf("a VM's kept work folder: %s", got)
+	}
+	if got := f.pool.WorkFolder("pc", "rw-h1-1"); got != `C:\rw\_work` {
+		t.Fatalf("a one-job host's kept work folder: %s", got)
+	}
+	// Jobs side by side would share it: such a host keeps the per-job folder.
+	v := f.pool.vms["pc"]
+	v.Slots = 2
+	f.pool.vms["pc"] = v
+	if got := f.pool.WorkFolder("pc", "rw-h1-1"); got != `C:\rw\rw-h1-1\_work` {
+		t.Fatalf("a two-job host's work folder: %s", got)
+	}
+	// Off, nothing changes.
+	f.pool.cfg.Windows.KeepWork = false
+	if got := f.pool.WorkFolder("a", "rw-h1-1"); got != `C:\rw\rw-h1-1\_work` {
+		t.Fatalf("work folder with keep_work off: %s", got)
+	}
+}
