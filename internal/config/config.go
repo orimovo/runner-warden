@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 
 	"github.com/orimovo/runner-warden/internal/core"
 	"github.com/orimovo/runner-warden/internal/naming"
+	"github.com/orimovo/runner-warden/internal/registryauth"
 )
 
 // SchemaVersion is bumped on incompatible config changes.
@@ -28,10 +30,45 @@ const SchemaVersion = 1
 // The GitHub account that publishes runner-warden, and what is derived from
 // it: the one place the owner is named outside import paths.
 const (
-	GitHubOwner       = "orimovo"
-	ReleaseRepo       = GitHubOwner + "/runner-warden"
-	DefaultLinuxImage = "ghcr.io/" + GitHubOwner + "/runner-warden-runner:latest"
+	GitHubOwner = "orimovo"
+	ReleaseRepo = GitHubOwner + "/runner-warden"
 )
+
+// DefaultLinuxImage is GitHub's own runner image: public, and the smallest
+// image that can run a job. It is used when the config names no image, base
+// or Dockerfile; setup asks which one to use.
+const DefaultLinuxImage = "ghcr.io/actions/actions-runner:latest"
+
+// imageRefRe is the shape of an image reference: it goes into a Dockerfile's
+// FROM line, so nothing that could start another instruction.
+var (
+	imageRefRe      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]*$`)
+	runnerVersionRe = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+$`)
+	fromLineRe      = regexp.MustCompile(`(?mi)^[ \t]*FROM[ \t]+\S`)
+)
+
+// dockerfileTrusted refuses a Dockerfile someone other than the user running
+// runner-warden (root, for the service) could rewrite: whoever writes that
+// file chooses the image every job runs in. A file not written yet (setup
+// shows its plan first) passes.
+func dockerfileTrusted(path string) error {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil //nolint:nilerr // not there yet, or unreadable: the read error is reported instead
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s is writable by its group or by everyone: chmod 644 it", path)
+	}
+	if uid := fileUID(fi); uid > 0 && uid != os.Geteuid() {
+		return fmt.Errorf("%s must be owned by root or the user running runner-warden: copy it to %s/<instance>/", path, EtcDir)
+	}
+	return nil
+}
+
+// RegistryAuthPath is where an instance keeps its registry sign-ins.
+func RegistryAuthPath(instance string) string {
+	return filepath.Join(EtcDir, instance, registryauth.FileName)
+}
 
 // Size is a byte count written as "22GiB", "512MiB", ...
 type Size int64
@@ -126,8 +163,22 @@ type Limits struct {
 
 // Linux configures the Docker backend.
 type Linux struct {
-	Enabled      bool   `toml:"enabled"`
-	Image        string `toml:"image"`
+	Enabled bool `toml:"enabled"`
+	// Image, Base and Dockerfile are three ways to name the default runner
+	// image; set one. Image is pulled as it is and must already hold the
+	// Actions runner in /home/runner. Base is a Debian or Ubuntu image
+	// runner-warden adds the runner to. Dockerfile is the path of a
+	// Dockerfile runner-warden builds (see images/example).
+	Image      string `toml:"image,omitempty"`
+	Base       string `toml:"base,omitempty"`
+	Dockerfile string `toml:"dockerfile,omitempty"`
+	// RunnerVersion pins the actions/runner release added to Base; "" takes
+	// the latest release at build time.
+	RunnerVersion string `toml:"runner_version,omitempty"`
+	// dockerfileText is Dockerfile's contents, read once by ApplyDefaults.
+	dockerfileText string
+	dockerfileErr  error
+
 	DockerSocket string `toml:"docker_socket"`
 	RunnerUID    int    `toml:"runner_uid"`
 	TmpfsSize    Size   `toml:"tmpfs_size"`
@@ -156,15 +207,99 @@ type Linux struct {
 	Hosts []LinuxHost `toml:"host"`
 }
 
-// LinuxBuild is a runner image built FROM linux.image with extra packages.
+// LinuxBuild is a runner image built FROM the default runner image with extra
+// packages.
 type LinuxBuild struct {
 	Name     string   `toml:"name"`
 	Packages []string `toml:"packages"` // apt package names, optionally name=version
 }
 
-// BuiltImages maps every build's image tag to its Dockerfile.
+// RunnerImage is the default runner image: Image, or the tag runner-warden
+// builds from Base or Dockerfile.
+func (l Linux) RunnerImage() string {
+	if tag, _ := l.ownImage(); tag != "" {
+		return tag
+	}
+	return l.Image
+}
+
+// SetRunnerImage names the default runner image one of the three ways and
+// clears the other two. dockerfileText, when given, stands for the file's
+// contents until the file is written (setup shows its plan first).
+func (l *Linux) SetRunnerImage(image, base, dockerfile, dockerfileText string) {
+	l.Image, l.Base, l.Dockerfile = image, base, dockerfile
+	l.dockerfileText, l.dockerfileErr = dockerfileText, nil
+}
+
+// RunnerImageSource is what the config names the default runner image by:
+// the image, the base or the Dockerfile path.
+func (l Linux) RunnerImageSource() string {
+	switch {
+	case l.Dockerfile != "":
+		return "built from " + l.Dockerfile
+	case l.Base != "":
+		return l.Base + " with the runner added"
+	}
+	return l.Image
+}
+
+// ownImage renders the default runner image runner-warden builds itself, from
+// Base or Dockerfile; "" when Image names a ready one. The tag changes with
+// the Dockerfile, so an edit means a fresh build.
+func (l Linux) ownImage() (tag, dockerfile string) {
+	var name string
+	switch {
+	case l.Dockerfile != "":
+		name, dockerfile = "dockerfile", l.dockerfileText
+	case l.Base != "":
+		name, dockerfile = "base", l.baseDockerfile()
+	default:
+		return "", ""
+	}
+	sum := sha256.Sum256([]byte(dockerfile))
+	return "runner-warden-image/" + name + ":" + hex.EncodeToString(sum[:6]), dockerfile
+}
+
+// baseDockerfile adds the Actions runner to Base, the way GitHub's own runner
+// image is laid out: a runner user with passwordless sudo and the runner in
+// /home/runner. Debian and Ubuntu only: GitHub's dependency installer and the
+// packages below are apt's.
+func (l Linux) baseDockerfile() string {
+	uid := l.RunnerUID
+	if uid == 0 {
+		uid = 1001
+	}
+	return "FROM " + l.Base + "\nUSER root\n" +
+		"ARG RUNNER_VERSION=" + strings.TrimPrefix(l.RunnerVersion, "v") + "\n" +
+		`RUN set -eu; \
+    command -v apt-get >/dev/null || { echo "runner-warden: linux.base must be a Debian or Ubuntu image"; exit 1; }; \
+    export DEBIAN_FRONTEND=noninteractive; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates curl git sudo tar util-linux; \
+    id runner >/dev/null 2>&1 || useradd -m -u ` + strconv.Itoa(uid) + ` -s /bin/bash runner; \
+    echo "runner ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/runner; \
+    v="$RUNNER_VERSION"; \
+    if [ -z "$v" ]; then \
+      v="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/actions/runner/releases/latest)"; \
+      v="${v##*/v}"; \
+    fi; \
+    case "$(dpkg --print-architecture)" in amd64) a=x64 ;; arm64) a=arm64 ;; *) echo "runner-warden: unsupported architecture"; exit 1 ;; esac; \
+    mkdir -p /home/runner; cd /home/runner; \
+    curl -fsSL "https://github.com/actions/runner/releases/download/v$v/actions-runner-linux-$a-$v.tar.gz" | tar -xz; \
+    ./bin/installdependencies.sh; \
+    chown -R runner:runner /home/runner; \
+    rm -rf /var/lib/apt/lists/*
+USER runner
+WORKDIR /home/runner
+`
+}
+
+// BuiltImages maps every image runner-warden builds itself to its Dockerfile.
 func (l Linux) BuiltImages() map[string]string {
 	out := map[string]string{}
+	if tag, df := l.ownImage(); tag != "" {
+		out[tag] = df
+	}
 	for _, b := range l.Builds {
 		tag, df := l.build(b)
 		out[tag] = df
@@ -188,7 +323,7 @@ func (l Linux) ResolveImage(ref string) string {
 func (l Linux) build(b LinuxBuild) (tag, dockerfile string) {
 	pkgs := slices.Clone(b.Packages)
 	slices.Sort(pkgs)
-	dockerfile = "FROM " + l.Image + "\nUSER root\n" +
+	dockerfile = "FROM " + l.RunnerImage() + "\nUSER root\n" +
 		"RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends " +
 		strings.Join(pkgs, " ") + " && rm -rf /var/lib/apt/lists/*\n"
 	sum := sha256.Sum256([]byte(dockerfile))
@@ -568,7 +703,13 @@ func (c *Config) ApplyDefaults() {
 		c.Limits.CPUOvercommit = 1
 	}
 
-	def(&c.Linux.Image, DefaultLinuxImage)
+	if c.Linux.Base == "" && c.Linux.Dockerfile == "" {
+		def(&c.Linux.Image, DefaultLinuxImage)
+	}
+	if c.Linux.Dockerfile != "" && c.Linux.dockerfileText == "" {
+		b, err := os.ReadFile(c.Linux.Dockerfile)
+		c.Linux.dockerfileText, c.Linux.dockerfileErr = string(b), err
+	}
 	def(&c.Linux.DockerSocket, "/var/run/docker.sock")
 	if c.Linux.RunnerUID == 0 {
 		c.Linux.RunnerUID = 1001
@@ -668,6 +809,35 @@ func (c *Config) Validate() error {
 	for _, p := range c.Linux.AllowedBinds {
 		if !strings.HasPrefix(p, "/") || path.Clean(p) == "/" {
 			add("linux.allowed_binds %q: use an absolute path other than /", p)
+		}
+	}
+	set := 0
+	for _, v := range []string{c.Linux.Image, c.Linux.Base, c.Linux.Dockerfile} {
+		if v != "" {
+			set++
+		}
+	}
+	if set > 1 {
+		add("linux: set only one of image, base and dockerfile")
+	}
+	if c.Linux.Base != "" && !imageRefRe.MatchString(c.Linux.Base) {
+		add("linux.base %q is not an image reference", c.Linux.Base)
+	}
+	if v := c.Linux.RunnerVersion; v != "" && !runnerVersionRe.MatchString(v) {
+		add("linux.runner_version %q: use a version such as 2.330.0", v)
+	}
+	if c.Linux.Dockerfile != "" {
+		switch {
+		case !filepath.IsAbs(c.Linux.Dockerfile):
+			add("linux.dockerfile %q: use an absolute path", c.Linux.Dockerfile)
+		case c.Linux.dockerfileErr != nil:
+			add("linux.dockerfile: %w", c.Linux.dockerfileErr)
+		case !fromLineRe.MatchString(c.Linux.dockerfileText):
+			add("linux.dockerfile %q has no FROM line", c.Linux.Dockerfile)
+		default:
+			if err := dockerfileTrusted(c.Linux.Dockerfile); err != nil {
+				add("linux.dockerfile: %w", err)
+			}
 		}
 	}
 	for _, p := range c.Linux.AllowedImages {

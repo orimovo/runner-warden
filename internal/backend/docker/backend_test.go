@@ -24,6 +24,9 @@ import (
 
 type fakeAPI struct {
 	builds       []string
+	buildOpts    []build.ImageBuildOptions
+	pullAuths    []string
+	createdAt    map[string]string // image ref -> Created, as ImageInspect reports it
 	buildErr     string
 	pulls        []string
 	pullErr      error
@@ -115,6 +118,7 @@ func (f *fakeAPI) ImageBuild(_ context.Context, ctx io.Reader, o build.ImageBuil
 	defer f.mu.Unlock()
 	b, _ := io.ReadAll(ctx)
 	f.builds = append(f.builds, o.Tags[0]+"\n"+string(b))
+	f.buildOpts = append(f.buildOpts, o)
 	if f.buildErr != "" {
 		return build.ImageBuildResponse{Body: io.NopCloser(strings.NewReader(`{"error":"` + f.buildErr + `"}`))}, nil
 	}
@@ -122,10 +126,11 @@ func (f *fakeAPI) ImageBuild(_ context.Context, ctx io.Reader, o build.ImageBuil
 	return build.ImageBuildResponse{Body: io.NopCloser(strings.NewReader(`{"stream":"done"}`))}, nil
 }
 
-func (f *fakeAPI) ImagePull(_ context.Context, ref string, _ image.PullOptions) (io.ReadCloser, error) {
+func (f *fakeAPI) ImagePull(_ context.Context, ref string, o image.PullOptions) (io.ReadCloser, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pulls = append(f.pulls, ref)
+	f.pullAuths = append(f.pullAuths, o.RegistryAuth)
 	if f.pullErr != nil {
 		return nil, f.pullErr
 	}
@@ -135,7 +140,7 @@ func (f *fakeAPI) ImageInspect(_ context.Context, ref string, _ ...client.ImageI
 	if f.missing[ref] {
 		return image.InspectResponse{}, errors.New("no such image")
 	}
-	return image.InspectResponse{}, nil
+	return image.InspectResponse{Created: f.createdAt[ref]}, nil
 }
 
 const testRunner = "my-ci-h1-0000abcd"

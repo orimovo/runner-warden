@@ -33,6 +33,8 @@ type setupOpts struct {
 	orgs, repos, legacy, windowsLabels, oses []string
 	tokenStdin, yes, dryRun, retire          bool
 	updateVars, allowPublic, autoUpdate      bool
+	image, baseImage, dockerfile             string
+	exampleDockerfile, ghcrLogin             bool
 }
 
 func setupCmd() *cobra.Command {
@@ -45,7 +47,7 @@ func setupCmd() *cobra.Command {
 
   1. preflight checks
   2. prefix (required, no default) and GitHub token (from gh, with a scope check)
-  3. orgs / repos to serve
+  3. orgs / repos to serve, and the image Linux jobs run in
   4. read-only scan: registered runners, local runner services, every runs-on
   5. one plan screen and a single confirmation
   6. job slice + systemd service, scale sets created by the service
@@ -59,6 +61,11 @@ func setupCmd() *cobra.Command {
 	f.StringSliceVar(&o.repos, "repo", nil, "owner/name repo to serve (repeatable)")
 	f.StringSliceVar(&o.oses, "os", []string{"linux"}, "operating systems to serve for the given targets: linux, windows")
 	f.StringVar(&o.runnerGroup, "runner-group", "", "org runner group (default: Default)")
+	f.StringVar(&o.image, "image", "", "runner image that already holds the Actions runner (default: GitHub's "+config.DefaultLinuxImage+")")
+	f.StringVar(&o.baseImage, "base-image", "", "Debian or Ubuntu image to add the Actions runner to, e.g. ubuntu:24.04")
+	f.StringVar(&o.dockerfile, "dockerfile", "", "path of a Dockerfile to build the runner image from")
+	f.BoolVar(&o.exampleDockerfile, "example-dockerfile", false, "write an example Dockerfile beside the config and build the runner image from it")
+	f.BoolVar(&o.ghcrLogin, "ghcr-login", false, "when the runner image is private at ghcr.io, store this instance's GitHub token as the sign-in without asking")
 	f.StringVar(&o.budget, "memory-budget", "", "memory for all jobs, e.g. 22GiB (default: detected)")
 	f.BoolVar(&o.tokenStdin, "token-stdin", false, "read the GitHub token from stdin instead of `gh auth token`")
 	f.StringVar(&o.sweep, "sweep", "pr", "workflow label rewrite: pr | push | print | none")
@@ -149,6 +156,11 @@ func runSetup(cmd *cobra.Command, o setupOpts) error {
 		return errors.New("no targets: pass --org and/or --repo")
 	}
 
+	img, err := chooseImage(out, in, cfg, o, interactive)
+	if err != nil {
+		return err
+	}
+
 	// Memory budget.
 	if o.budget != "" {
 		v, err := units.RAMInBytes(o.budget)
@@ -195,6 +207,9 @@ func runSetup(cmd *cobra.Command, o setupOpts) error {
 		return exitCode(2)
 	}
 	fmt.Fprintf(out, "✅ token scopes: %s\n", strings.Join(scopes, ", "))
+	if err := checkImageAccess(ctx, out, in, cfg, token, &img, interactive, o.ghcrLogin); err != nil {
+		return err
+	}
 
 	// Public repo guard.
 	for _, t := range cfg.Targets {
@@ -255,6 +270,9 @@ func runSetup(cmd *cobra.Command, o setupOpts) error {
 	if err := writeToken(cfg.GitHub.TokenFile, token); err != nil {
 		return err
 	}
+	if err := img.apply(out, cfg, token); err != nil {
+		return err
+	}
 	cfgBefore, _ := os.ReadFile(config.Path(cfg.Instance))
 	if err := cfg.Save(config.Path(cfg.Instance)); err != nil {
 		return err
@@ -273,7 +291,13 @@ func runSetup(cmd *cobra.Command, o setupOpts) error {
 	if o.autoUpdate {
 		fmt.Fprintf(out, "✅ daily self-update on (%s; --auto-update=false turns it off)\n", assets.UpdateTimer)
 	}
-	if err := waitDaemon(ctx, cfg, 2*time.Minute); err != nil {
+	wait := 2 * time.Minute
+	if cfg.Linux.Enabled && len(cfg.Linux.BuiltImages()) > 0 && cfg.Linux.RunnerImage() != cfg.Linux.Image {
+		// The service builds the runner image before it answers.
+		wait = 20 * time.Minute
+		fmt.Fprintln(out, "   building the runner image: the first start takes a few minutes")
+	}
+	if err := waitDaemon(ctx, cfg, wait); err != nil {
 		return fmt.Errorf("service did not come up: %w (journalctl -u runner-warden@%s)", err, cfg.Instance)
 	}
 	fmt.Fprintln(out, "✅ daemon up, scale sets live")
@@ -429,6 +453,9 @@ func learnLocalLabels(ctx context.Context, rules *migrate.Rules, rest *gh.REST, 
 func printPlan(w io.Writer, cfg *config.Config, p *migrate.Plan, o setupOpts) {
 	lanes := max(cfg.Limits.Lanes, 1)
 	fmt.Fprintf(w, "\nPLAN for instance %s (prefix %s)\n", cfg.Instance, cfg.Prefix)
+	if cfg.Linux.Enabled {
+		fmt.Fprintf(w, "  runner image   %s\n", cfg.Linux.RunnerImageSource())
+	}
 	fmt.Fprintf(w, "  memory budget  %s for all jobs (slice hard cap, never throttled)\n", units.BytesSize(float64(cfg.Limits.MemoryBudget)))
 	for _, t := range cfg.Targets {
 		for _, os := range t.OSes() {

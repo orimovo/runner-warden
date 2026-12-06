@@ -93,8 +93,10 @@ func runAgent(cmd *cobra.Command, req linuxhost.Request) linuxhost.Response {
 		CacheBinds:   binds,
 		CacheEnv:     env,
 		Builds:       a.Builds,
-		LogLevel:     a.LogLevel,
-		Log:          slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})),
+		// This host's own sign-ins: none travel over SSH.
+		RegistryAuthFile: config.RegistryAuthPath(a.Instance),
+		LogLevel:         a.LogLevel,
+		Log:              slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})),
 	})
 	if err != nil {
 		return fail(err)

@@ -28,6 +28,7 @@ import (
 	"github.com/orimovo/runner-warden/internal/dockerproxy"
 	"github.com/orimovo/runner-warden/internal/naming"
 	"github.com/orimovo/runner-warden/internal/pulllock"
+	"github.com/orimovo/runner-warden/internal/registryauth"
 )
 
 // Config configures the backend.
@@ -70,6 +71,11 @@ type Config struct {
 	// Builds maps image tags this backend builds itself to their Dockerfile
 	// (config.Linux.BuiltImages). EnsureImage builds a missing one.
 	Builds map[string]string
+
+	// RegistryAuthFile holds the registry sign-ins (registryauth) used to pull
+	// and build runner images; "" or a missing file pulls anonymously. It is
+	// read at each pull, so a new sign-in needs no restart.
+	RegistryAuthFile string
 
 	// LogLevel is the slog level the out-of-process proxies log at ("" = info).
 	LogLevel string
@@ -189,13 +195,43 @@ func (b *Backend) Caps() core.Caps {
 	return core.Caps{OS: core.Linux, MemLimits: false, DockerInJob: true}
 }
 
-// Prepare pulls the runner image. A failed pull is tolerated when the image is
-// already present locally.
+// Prepare makes the runner image available: it builds one runner-warden
+// builds itself when missing, and pulls any other. A failed pull is tolerated
+// when the image is already present locally.
 func (b *Backend) Prepare(ctx context.Context) error {
 	if err := mkdirAll(b.runnersDir()); err != nil {
 		return err
 	}
-	rc, err := b.api.ImagePull(ctx, b.cfg.Image, image.PullOptions{})
+	if df, ok := b.cfg.Builds[b.cfg.Image]; ok {
+		insp, err := b.api.ImageInspect(ctx, b.cfg.Image)
+		if err != nil {
+			return b.build(ctx, b.cfg.Image, df, false)
+		}
+		// The tag names the Dockerfile, not what its FROM line and downloads
+		// resolved to on the day: rebuild from scratch now and then, so the
+		// base image and the Actions runner inside do not fall behind.
+		if built, perr := time.Parse(time.RFC3339Nano, insp.Created); perr == nil && time.Since(built) > builtImageMaxAge {
+			if err := b.build(ctx, b.cfg.Image, df, true); err != nil {
+				b.log.Warn("runner image rebuild failed, using the existing one", "image", b.cfg.Image, "error", err.Error())
+				return nil
+			}
+			// Images built on top of it keep their tag: rebuild the ones
+			// that exist, or they would stay on the old one for good.
+			for tag, cdf := range b.cfg.Builds {
+				if fromImage(cdf) != b.cfg.Image {
+					continue
+				}
+				if _, err := b.api.ImageInspect(ctx, tag); err != nil {
+					continue // built on first use
+				}
+				if err := b.build(ctx, tag, cdf, true); err != nil {
+					b.log.Warn("runner image rebuild failed, using the existing one", "image", tag, "error", err.Error())
+				}
+			}
+		}
+		return nil
+	}
+	rc, err := b.api.ImagePull(ctx, b.cfg.Image, b.pullOptions(b.cfg.Image))
 	if err == nil {
 		_, err = io.Copy(io.Discard, rc)
 		_ = rc.Close()
@@ -205,10 +241,44 @@ func (b *Backend) Prepare(ctx context.Context) error {
 			b.log.Warn("runner image pull failed, using local copy", "image", b.cfg.Image, "error", err.Error())
 			return nil
 		}
-		return fmt.Errorf("pull %s: %w", b.cfg.Image, err)
+		return pullError(b.cfg.Image, err)
 	}
 	return nil
 }
+
+// auths reads the registry sign-ins. An unreadable file means anonymous
+// pulls, as before there were sign-ins.
+func (b *Backend) auths() registryauth.Store {
+	if b.cfg.RegistryAuthFile == "" {
+		return nil
+	}
+	s, err := registryauth.Load(b.cfg.RegistryAuthFile)
+	if err != nil {
+		b.log.Warn("registry sign-ins unreadable, pulling anonymously", "error", err.Error())
+		return nil
+	}
+	return s
+}
+
+func (b *Backend) pullOptions(ref string) image.PullOptions {
+	return image.PullOptions{RegistryAuth: b.auths().PullAuth(ref)}
+}
+
+// pullError names the fix when a registry refused the pull: a private image
+// needs a sign-in for its registry.
+func pullError(ref string, err error) error {
+	msg := strings.ToLower(err.Error())
+	for _, s := range []string{"denied", "unauthorized", "authentication required", "no basic auth credentials"} {
+		if strings.Contains(msg, s) {
+			return fmt.Errorf("pull %s: %w (a private image needs `runner-warden registry login %s`)", ref, err, registryauth.HostOf(ref))
+		}
+	}
+	return fmt.Errorf("pull %s: %w", ref, err)
+}
+
+// builtImageMaxAge is how old the default runner image may get, when
+// runner-warden builds it, before a start rebuilds it without the cache.
+const builtImageMaxAge = 7 * 24 * time.Hour
 
 // jobImageRefresh is how often EnsureImage re-pulls a per-job image that is
 // already present, so moving tags are picked up.
@@ -227,7 +297,7 @@ func (b *Backend) EnsureImage(ctx context.Context, ref string) error {
 		if ierr == nil {
 			return nil // the tag names its contents: never stale
 		}
-		return b.build(ctx, ref, df)
+		return b.build(ctx, ref, df, false)
 	}
 	if t, ok := b.pulled.Load(ref); ok && ierr == nil && time.Since(t.(time.Time)) < jobImageRefresh {
 		return nil
@@ -242,7 +312,7 @@ func (b *Backend) EnsureImage(ctx context.Context, ref string) error {
 		b.pulled.Store(ref, time.Now())
 		return nil
 	}
-	return fmt.Errorf("pull %s: %w", ref, err)
+	return pullError(ref, err)
 }
 
 func (b *Backend) pull(ctx context.Context, ref string) error {
@@ -256,7 +326,7 @@ func (b *Backend) pull(ctx context.Context, ref string) error {
 		}
 		defer l.Close()
 	}
-	rc, err := b.api.ImagePull(ctx, ref, image.PullOptions{})
+	rc, err := b.api.ImagePull(ctx, ref, b.pullOptions(ref))
 	if err != nil {
 		return err
 	}

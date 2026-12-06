@@ -8,15 +8,46 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/docker/docker/api/types/build"
 
 	"github.com/orimovo/runner-warden/internal/pulllock"
 )
 
-// build builds tag from a one-file context holding dockerfile. It holds the
-// shared pull lock, like a pull, so image GC never runs mid-build.
-func (b *Backend) build(ctx context.Context, tag, dockerfile string) error {
+// builtHere reports whether runner-warden builds ref itself.
+func (b *Backend) builtHere(ref string) bool {
+	_, ok := b.cfg.Builds[ref]
+	return ok
+}
+
+// fromImage is the image a Dockerfile's first FROM line names.
+func fromImage(dockerfile string) string {
+	for _, line := range strings.Split(dockerfile, "\n") {
+		f := strings.Fields(line)
+		if len(f) >= 2 && strings.EqualFold(f[0], "FROM") {
+			return f[1]
+		}
+	}
+	return ""
+}
+
+// build builds tag from a one-file context holding dockerfile. An image it is
+// built FROM that runner-warden also builds (a [[linux.build]] on top of
+// linux.base) is built first when missing. It holds the shared pull lock,
+// like a pull, so image GC never runs mid-build. The registry sign-ins go
+// along, for a private image in the FROM line. fresh rebuilds without the
+// cache and pulls the FROM image again.
+func (b *Backend) build(ctx context.Context, tag, dockerfile string, fresh bool) error {
+	if parent := fromImage(dockerfile); parent != tag {
+		if pdf, ok := b.cfg.Builds[parent]; ok {
+			if _, err := b.api.ImageInspect(ctx, parent); err != nil {
+				if err := b.build(ctx, parent, pdf, false); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	if b.cfg.StateDir != "" {
 		if err := mkdirAll(b.runnersDir()); err != nil {
 			return err
@@ -40,8 +71,11 @@ func (b *Backend) build(ctx context.Context, tag, dockerfile string) error {
 	}
 	b.log.Info("building runner image", "image", tag)
 	resp, err := b.api.ImageBuild(ctx, &buf, build.ImageBuildOptions{
-		Tags: []string{tag}, Remove: true, ForceRemove: true, PullParent: false,
-		Labels: map[string]string{"io.github.kylepantall.runner-warden.build": "1"},
+		Tags: []string{tag}, Remove: true, ForceRemove: true,
+		// A parent runner-warden built itself exists only locally.
+		NoCache: fresh, PullParent: fresh && !b.builtHere(fromImage(dockerfile)),
+		Labels:      map[string]string{"io.github.kylepantall.runner-warden.build": "1"},
+		AuthConfigs: b.auths().BuildAuth(),
 	})
 	if err != nil {
 		return fmt.Errorf("build %s: %w", tag, err)

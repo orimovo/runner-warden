@@ -78,11 +78,22 @@ jobs:
         with:
           languages: go
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+  # The example runner image people start their own from must keep building.
+  example-image:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build images/example and check it can run a job
+        run: |
+          docker build -t runner-warden-example images/example
+          docker run --rm runner-warden-example sh -c 'test "$(id -un)" = runner && test -x /home/runner/run.sh && gh --version && docker compose version'
   # The one check the organization ruleset requires. It runs always, so a
   # failed or cancelled job above turns it red instead of leaving it skipped.
   ci-ok:
     if: always()
-    needs: [changes, test, lint, snapshot, codeql]
+    needs: [changes, test, lint, snapshot, example-image, codeql]
     runs-on: ubuntu-latest
     steps:
       - uses: orimovo/mergify-config/ci-ok@2fd5c3296141f976814fd36b3149636e14b668ad # v1
