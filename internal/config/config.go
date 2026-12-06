@@ -25,6 +25,14 @@ import (
 // SchemaVersion is bumped on incompatible config changes.
 const SchemaVersion = 1
 
+// The GitHub account that publishes runner-warden, and what is derived from
+// it: the one place the owner is named outside import paths.
+const (
+	GitHubOwner       = "orimovo"
+	ReleaseRepo       = GitHubOwner + "/runner-warden"
+	DefaultLinuxImage = "ghcr.io/" + GitHubOwner + "/runner-warden-runner:latest"
+)
+
 // Size is a byte count written as "22GiB", "512MiB", ...
 type Size int64
 
@@ -549,7 +557,7 @@ func (c *Config) ApplyDefaults() {
 		c.Limits.CPUOvercommit = 1
 	}
 
-	def(&c.Linux.Image, "ghcr.io/orimovo/runner-warden-runner:latest")
+	def(&c.Linux.Image, DefaultLinuxImage)
 	def(&c.Linux.DockerSocket, "/var/run/docker.sock")
 	if c.Linux.RunnerUID == 0 {
 		c.Linux.RunnerUID = 1001

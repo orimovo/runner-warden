@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	releaseRepo = "orimovo/runner-warden"
+	releaseRepo = config.ReleaseRepo
 	maxArchive  = 200 << 20
 )
 
