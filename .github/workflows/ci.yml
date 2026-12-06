@@ -1,7 +1,8 @@
 name: ci
+# Pull requests only. Main changes only through the merge queue, which has
+# already run this on the merged result, so a second run after the merge
+# says nothing new.
 on:
-  push:
-    branches: [main]
   pull_request:
 permissions:
   contents: read
