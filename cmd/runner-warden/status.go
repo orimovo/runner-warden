@@ -21,8 +21,8 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
 
-	"github.com/kylepantall/runner-warden/internal/daemon"
-	"github.com/kylepantall/runner-warden/internal/scheduler"
+	"github.com/orimovo/runner-warden/internal/daemon"
+	"github.com/orimovo/runner-warden/internal/scheduler"
 )
 
 func statusCmd() *cobra.Command {

@@ -25,7 +25,7 @@ Autoscaling manager for **self-hosted GitHub Actions runners on your own machine
 ## Quick start
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kylepantall/runner-warden/main/packaging/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/orimovo/runner-warden/main/packaging/install.sh | sh
 ```
 
 ```bash

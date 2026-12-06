@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/kylepantall/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 // Kind is the type of machine being linked.

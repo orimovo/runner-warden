@@ -1,6 +1,6 @@
 [Unit]
 Description=runner-warden self-update
-Documentation=https://github.com/kylepantall/runner-warden
+Documentation=https://github.com/orimovo/runner-warden
 Wants=network-online.target
 After=network-online.target
 

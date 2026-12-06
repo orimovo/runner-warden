@@ -9,7 +9,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/kylepantall/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")

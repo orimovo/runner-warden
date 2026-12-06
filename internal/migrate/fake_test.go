@@ -6,8 +6,8 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/kylepantall/runner-warden/internal/core"
-	gh "github.com/kylepantall/runner-warden/internal/github"
+	"github.com/orimovo/runner-warden/internal/core"
+	gh "github.com/orimovo/runner-warden/internal/github"
 )
 
 // fakeGH is an in-memory GitHub implementing GitHub, Writer and RunnerAPI.

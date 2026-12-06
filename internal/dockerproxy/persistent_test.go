@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kylepantall/runner-warden/internal/naming"
+	"github.com/orimovo/runner-warden/internal/naming"
 )
 
 func persistentLabelSet(instance string) map[string]string {

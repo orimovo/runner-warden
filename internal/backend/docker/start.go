@@ -15,8 +15,8 @@ import (
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/network"
 
-	"github.com/kylepantall/runner-warden/internal/core"
-	"github.com/kylepantall/runner-warden/internal/naming"
+	"github.com/orimovo/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/naming"
 )
 
 const hookDir = "rw-hooks"

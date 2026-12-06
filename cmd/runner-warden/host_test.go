@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/config"
-	"github.com/kylepantall/runner-warden/internal/hostsetup"
+	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/hostsetup"
 )
 
 // fakeMachine answers the wizard's SSH commands.

@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/core"
-	gh "github.com/kylepantall/runner-warden/internal/github"
+	"github.com/orimovo/runner-warden/internal/core"
+	gh "github.com/orimovo/runner-warden/internal/github"
 )
 
 // GitHub is the read side of the REST API used by Scan (implemented by

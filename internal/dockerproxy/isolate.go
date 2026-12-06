@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/naming"
+	"github.com/orimovo/runner-warden/internal/naming"
 )
 
 // Routes that need isolation. The daemon is shared by every runner, so a job

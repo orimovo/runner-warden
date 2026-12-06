@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/config"
-	"github.com/kylepantall/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 // newHostFixture is a pool with one local VM "a" and one remote host "pc".

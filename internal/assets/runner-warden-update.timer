@@ -1,6 +1,6 @@
 [Unit]
 Description=Daily runner-warden self-update
-Documentation=https://github.com/kylepantall/runner-warden
+Documentation=https://github.com/orimovo/runner-warden
 
 [Timer]
 OnCalendar=*-*-* 04:00:00

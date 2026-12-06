@@ -7,11 +7,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/admission"
-	"github.com/kylepantall/runner-warden/internal/core"
-	gh "github.com/kylepantall/runner-warden/internal/github"
-	"github.com/kylepantall/runner-warden/internal/repoconf"
-	"github.com/kylepantall/runner-warden/internal/scheduler"
+	"github.com/orimovo/runner-warden/internal/admission"
+	"github.com/orimovo/runner-warden/internal/core"
+	gh "github.com/orimovo/runner-warden/internal/github"
+	"github.com/orimovo/runner-warden/internal/repoconf"
+	"github.com/orimovo/runner-warden/internal/scheduler"
 )
 
 // imageEnsurer is implemented by backends that can run a per-job image: it

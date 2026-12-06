@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kylepantall/runner-warden/internal/assets"
-	"github.com/kylepantall/runner-warden/internal/migrate"
+	"github.com/orimovo/runner-warden/internal/assets"
+	"github.com/orimovo/runner-warden/internal/migrate"
 )
 
 func TestShQuoteNeutralisesHostileInput(t *testing.T) {

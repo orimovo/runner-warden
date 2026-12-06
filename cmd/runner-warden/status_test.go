@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/daemon"
-	"github.com/kylepantall/runner-warden/internal/scheduler"
+	"github.com/orimovo/runner-warden/internal/daemon"
+	"github.com/orimovo/runner-warden/internal/scheduler"
 )
 
 func TestRenderStatusFoldsIdleLanes(t *testing.T) {

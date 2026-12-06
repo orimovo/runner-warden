@@ -1,10 +1,10 @@
 #!/bin/sh
 # Installs the latest (or RW_VERSION) runner-warden release on Linux:
-#   curl -fsSL https://raw.githubusercontent.com/kylepantall/runner-warden/main/packaging/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/orimovo/runner-warden/main/packaging/install.sh | sh
 # Then run: sudo runner-warden setup
 set -eu
 
-REPO=kylepantall/runner-warden
+REPO=orimovo/runner-warden
 BIN_DIR=${RW_BIN_DIR:-/usr/local/bin}
 UNIT_DIR=${RW_UNIT_DIR:-/etc/systemd/system}
 

@@ -14,9 +14,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/kylepantall/runner-warden/internal/config"
-	"github.com/kylepantall/runner-warden/internal/daemon"
-	"github.com/kylepantall/runner-warden/internal/hookapi"
+	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/daemon"
+	"github.com/orimovo/runner-warden/internal/hookapi"
 )
 
 var (

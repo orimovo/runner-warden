@@ -17,11 +17,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/kylepantall/runner-warden/internal/backend/winvm"
-	"github.com/kylepantall/runner-warden/internal/config"
-	"github.com/kylepantall/runner-warden/internal/daemon"
-	"github.com/kylepantall/runner-warden/internal/hostsetup"
-	"github.com/kylepantall/runner-warden/internal/naming"
+	"github.com/orimovo/runner-warden/internal/backend/winvm"
+	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/daemon"
+	"github.com/orimovo/runner-warden/internal/hostsetup"
+	"github.com/orimovo/runner-warden/internal/naming"
 )
 
 func hostCmd() *cobra.Command {

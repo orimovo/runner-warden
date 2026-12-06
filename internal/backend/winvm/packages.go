@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/config"
 )
 
 // packageTimeout bounds one member's installs (Visual Studio takes a while).

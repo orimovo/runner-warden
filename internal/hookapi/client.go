@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/scheduler"
+	"github.com/orimovo/runner-warden/internal/scheduler"
 )
 
 // Client talks to a unix-socket server.

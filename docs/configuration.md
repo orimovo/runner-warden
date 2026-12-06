@@ -20,7 +20,7 @@ external_reserved = "0B"         # memory used by things outside runner-warden
 
 [linux]
 enabled = true
-image = "ghcr.io/kylepantall/runner-warden-runner:latest"  # runner + docker compose, gh, make, terraform, php, ...
+image = "ghcr.io/orimovo/runner-warden-runner:latest"  # runner + docker compose, gh, make, terraform, php, ...
 runner_uid = 1001
 tmpfs_size = "8GiB"              # /tmp in runner containers
 persistent_names = ["my-device-*"]  # containers jobs create with a matching name outlive the runner
@@ -237,7 +237,7 @@ Skipping `actions/cache` where runner-warden keeps the cache (a job's own `env:`
 Keep the default image lean; projects that need more ship their own image built `FROM` it.
 
 ```dockerfile
-FROM ghcr.io/kylepantall/runner-warden-runner:v0.1.4
+FROM ghcr.io/orimovo/runner-warden-runner:v0.1.4
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends openjdk-17-jdk && rm -rf /var/lib/apt/lists/*
 ```

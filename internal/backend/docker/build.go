@@ -11,7 +11,7 @@ import (
 
 	"github.com/docker/docker/api/types/build"
 
-	"github.com/kylepantall/runner-warden/internal/pulllock"
+	"github.com/orimovo/runner-warden/internal/pulllock"
 )
 
 // build builds tag from a one-file context holding dockerfile. It holds the

@@ -13,17 +13,17 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/admission"
-	"github.com/kylepantall/runner-warden/internal/autocache"
-	"github.com/kylepantall/runner-warden/internal/backend/hostpool"
-	"github.com/kylepantall/runner-warden/internal/config"
-	"github.com/kylepantall/runner-warden/internal/core"
-	gh "github.com/kylepantall/runner-warden/internal/github"
-	"github.com/kylepantall/runner-warden/internal/hookapi"
-	"github.com/kylepantall/runner-warden/internal/learn"
-	"github.com/kylepantall/runner-warden/internal/naming"
-	"github.com/kylepantall/runner-warden/internal/scheduler"
-	"github.com/kylepantall/runner-warden/internal/store"
+	"github.com/orimovo/runner-warden/internal/admission"
+	"github.com/orimovo/runner-warden/internal/autocache"
+	"github.com/orimovo/runner-warden/internal/backend/hostpool"
+	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/core"
+	gh "github.com/orimovo/runner-warden/internal/github"
+	"github.com/orimovo/runner-warden/internal/hookapi"
+	"github.com/orimovo/runner-warden/internal/learn"
+	"github.com/orimovo/runner-warden/internal/naming"
+	"github.com/orimovo/runner-warden/internal/scheduler"
+	"github.com/orimovo/runner-warden/internal/store"
 )
 
 // Version is set by main for the user agent.

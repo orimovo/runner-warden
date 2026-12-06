@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 const wfOld = "jobs:\n  a:\n    runs-on: [self-hosted, general]\n    steps: []\n  b:\n    runs-on: ${{ fromJSON(vars.CI_RUNNER || '[\"self-hosted\"]') }}\n    steps: []\n"

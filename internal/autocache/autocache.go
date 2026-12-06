@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 // usedFile marks a scope's last use; its mtime is the time.

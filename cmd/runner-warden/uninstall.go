@@ -14,12 +14,12 @@ import (
 	dockerclient "github.com/docker/docker/client"
 	"github.com/spf13/cobra"
 
-	"github.com/kylepantall/runner-warden/internal/assets"
-	"github.com/kylepantall/runner-warden/internal/config"
-	"github.com/kylepantall/runner-warden/internal/core"
-	"github.com/kylepantall/runner-warden/internal/daemon"
-	gh "github.com/kylepantall/runner-warden/internal/github"
-	"github.com/kylepantall/runner-warden/internal/naming"
+	"github.com/orimovo/runner-warden/internal/assets"
+	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/daemon"
+	gh "github.com/orimovo/runner-warden/internal/github"
+	"github.com/orimovo/runner-warden/internal/naming"
 )
 
 func uninstallCmd() *cobra.Command {

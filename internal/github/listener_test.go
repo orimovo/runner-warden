@@ -10,7 +10,7 @@ import (
 	"github.com/actions/scaleset"
 	"github.com/google/uuid"
 
-	"github.com/kylepantall/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 type rec struct {

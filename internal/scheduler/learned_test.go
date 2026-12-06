@@ -3,7 +3,7 @@ package scheduler
 import (
 	"testing"
 
-	"github.com/kylepantall/runner-warden/internal/admission"
+	"github.com/orimovo/runner-warden/internal/admission"
 )
 
 // A learned cost replaces the default; a rule's memory beats both.

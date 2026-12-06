@@ -13,11 +13,11 @@ import (
 
 	dockerclient "github.com/docker/docker/client"
 
-	"github.com/kylepantall/runner-warden/internal/config"
-	"github.com/kylepantall/runner-warden/internal/daemon"
-	gh "github.com/kylepantall/runner-warden/internal/github"
-	"github.com/kylepantall/runner-warden/internal/naming"
-	"github.com/kylepantall/runner-warden/internal/platform/linux"
+	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/daemon"
+	gh "github.com/orimovo/runner-warden/internal/github"
+	"github.com/orimovo/runner-warden/internal/naming"
+	"github.com/orimovo/runner-warden/internal/platform/linux"
 )
 
 type checkLevel int

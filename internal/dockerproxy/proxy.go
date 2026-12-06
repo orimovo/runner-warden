@@ -25,8 +25,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/naming"
-	"github.com/kylepantall/runner-warden/internal/pulllock"
+	"github.com/orimovo/runner-warden/internal/naming"
+	"github.com/orimovo/runner-warden/internal/pulllock"
 )
 
 // DefaultMaxBody bounds the request bodies the proxy buffers for rewriting.

@@ -7,7 +7,7 @@ import (
 
 	"github.com/actions/scaleset"
 
-	"github.com/kylepantall/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 type fakeAPI struct {

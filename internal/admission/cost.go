@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/config"
 )
 
 // Rule assigns resources to jobs whose "owner/repo/workflow-file/job-name"

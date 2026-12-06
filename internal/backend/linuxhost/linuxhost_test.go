@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 // fakeBackend records calls; it serves both as a host's agent backend and as

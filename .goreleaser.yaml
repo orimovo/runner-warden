@@ -27,7 +27,7 @@ signs:
 nfpms:
   - package_name: runner-warden
     vendor: runner-warden
-    homepage: https://github.com/kylepantall/runner-warden
+    homepage: https://github.com/orimovo/runner-warden
     maintainer: runner-warden maintainers
     description: Autoscaling manager for self-hosted GitHub Actions runners
     license: Apache-2.0

@@ -5,7 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/kylepantall/runner-warden/internal/dockerproxy"
+	"github.com/orimovo/runner-warden/internal/dockerproxy"
 )
 
 // proxyCmd serves one runner's Docker API proxy. The daemon starts it as a

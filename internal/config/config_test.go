@@ -1,7 +1,7 @@
 package config
 
 import (
-	"github.com/kylepantall/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/core"
 	"os"
 	"path/filepath"
 	"strings"

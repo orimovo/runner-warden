@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/naming"
+	"github.com/orimovo/runner-warden/internal/naming"
 )
 
 type captured struct {

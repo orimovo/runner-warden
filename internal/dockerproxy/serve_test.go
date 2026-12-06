@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/pulllock"
+	"github.com/orimovo/runner-warden/internal/pulllock"
 )
 
 func TestSpecRoundTripAndValidation(t *testing.T) {
