@@ -1,3 +1,4 @@
 # Queue policy lives in orimovo/mergify-config. Mark a pull request ready and
-# Mergify merges it once ci-ok is green.
+# Mergify merges it once ci-ok is green. Pull requests from forks and from
+# bots wait for a maintainer to comment `@mergifyio queue`.
 extends: mergify-config
