@@ -253,12 +253,23 @@ func (p *Pool) vm(name string) (config.WindowsVM, error) {
 
 func (p *Pool) paths(runner string) jobPaths {
 	p.mu.Lock()
-	slot := 0
+	slot, vm := 0, ""
 	if r := p.runners[runner]; r != nil {
-		slot = r.Slot
+		slot, vm = r.Slot, r.VM
 	}
 	p.mu.Unlock()
-	return jobPaths{Runner: runner, RunnerDir: slotDir(p.cfg.Windows.RunnerDir, slot), WorkRoot: p.cfg.Windows.WorkDir}
+	return jobPaths{
+		Runner: runner, RunnerDir: slotDir(p.cfg.Windows.RunnerDir, slot),
+		WorkRoot: p.cfg.Windows.WorkDir, KeepWork: p.keepsWork(vm),
+	}
+}
+
+// keepsWork reports whether vm's work folder outlives its jobs: keep_work, on
+// a machine that runs one job at a time. Jobs that run side by side would
+// share the folder, and the folder is named before a job has its slot.
+func (p *Pool) keepsWork(vm string) bool {
+	v, ok := p.vms[vm]
+	return ok && p.cfg.Windows.KeepWork && v.JobSlots() == 1
 }
 
 // slotDir is the runner install of a job slot: slot 1 (and 0, a runner from
@@ -355,7 +366,11 @@ func (p *Pool) VMFor(runner string) (string, bool) {
 // WorkFolder is the absolute guest work folder for the JIT config's
 // WorkFolder setting. The runner resolves it with Path.Combine(root, folder),
 // so an absolute path wins (unverified against the runner source).
-func (p *Pool) WorkFolder(_, runner string) string { return p.paths(runner).WorkFolder() }
+func (p *Pool) WorkFolder(vm, runner string) string {
+	j := p.paths(runner)
+	j.KeepWork = p.keepsWork(vm) // the runner is not on record yet
+	return j.WorkFolder()
+}
 
 func (p *Pool) busyLocked(vm string) bool {
 	if p.stopping[vm] {

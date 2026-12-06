@@ -52,16 +52,27 @@ type jobPaths struct {
 	Runner    string // runner name
 	RunnerDir string // actions runner install
 	WorkRoot  string // windows.work_dir
+	KeepWork  bool   // windows.keep_work, on a machine that runs one job at a time
 }
 
-func (j jobPaths) Dir() string        { return winJoin(j.WorkRoot, j.Runner) }
-func (j jobPaths) WorkFolder() string { return winJoin(j.Dir(), "_work") }
-func (j jobPaths) Cfg() string        { return winJoin(j.Dir(), "jit.cfg") }
-func (j jobPaths) Cmd() string        { return winJoin(j.Dir(), "run-task.cmd") }
-func (j jobPaths) Log() string        { return winJoin(j.Dir(), "runner.log") }
-func (j jobPaths) Temp() string       { return winJoin(j.Dir(), "tmp") }
-func (j jobPaths) Diag() string       { return winJoin(j.RunnerDir, "_diag") }
-func (j jobPaths) Task() string       { return TaskName(j.Runner) }
+func (j jobPaths) Dir() string { return winJoin(j.WorkRoot, j.Runner) }
+
+// WorkFolder is where the runner checks repos out. By default it is inside
+// the job dir and goes with it. With keep_work it is one folder that outlives
+// jobs (no .rw-job marker, so the sweep keeps it): a checkout with
+// `clean: false` then finds the last run's build output at the same path.
+func (j jobPaths) WorkFolder() string {
+	if j.KeepWork {
+		return winJoin(j.WorkRoot, "_work")
+	}
+	return winJoin(j.Dir(), "_work")
+}
+func (j jobPaths) Cfg() string  { return winJoin(j.Dir(), "jit.cfg") }
+func (j jobPaths) Cmd() string  { return winJoin(j.Dir(), "run-task.cmd") }
+func (j jobPaths) Log() string  { return winJoin(j.Dir(), "runner.log") }
+func (j jobPaths) Temp() string { return winJoin(j.Dir(), "tmp") }
+func (j jobPaths) Diag() string { return winJoin(j.RunnerDir, "_diag") }
+func (j jobPaths) Task() string { return TaskName(j.Runner) }
 
 // ToolCache outlives jobs (no .rw-job marker, so the sweep keeps it): tools
 // installed via the tool cache (Flutter, NuGet, setup-* actions) stay warm, as
@@ -95,11 +106,11 @@ func (j jobPaths) taskCmd() string {
 // runner's Listener/Worker under the runner dir, and any process whose command
 // line mentions the job dir. $grace seconds are given before the force kill.
 func (j jobPaths) killSnippet(graceSecs int) string {
-	return `$tn=` + psq(j.Task()) + `; $jd=` + psq(j.Dir()) + `; $rd=` + psq(j.RunnerDir) + `
+	return `$tn=` + psq(j.Task()) + `; $jd=` + psq(j.Dir()) + `; $wf=` + psq(j.WorkFolder()+`\`) + `; $rd=` + psq(j.RunnerDir) + `
 Stop-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue
 function Get-RwProcs {
   Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and (
-    ($_.CommandLine -and $_.CommandLine.IndexOf($jd,[StringComparison]::OrdinalIgnoreCase) -ge 0) -or
+    ($_.CommandLine -and ($_.CommandLine.IndexOf($jd,[StringComparison]::OrdinalIgnoreCase) -ge 0 -or $_.CommandLine.IndexOf($wf,[StringComparison]::OrdinalIgnoreCase) -ge 0)) -or
     ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($rd.TrimEnd('\') + '\',[StringComparison]::OrdinalIgnoreCase) -and @('Runner.Listener.exe','Runner.Worker.exe') -contains $_.Name)) }
 }
 for ($i=0; $i -lt ` + strconv.Itoa(graceSecs) + `; $i++) { if (-not @(Get-RwProcs).Count) { break }; Start-Sleep 1 }

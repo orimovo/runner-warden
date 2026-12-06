@@ -368,13 +368,17 @@ func (h LinuxHost) Serves(t core.Target) bool {
 
 // Windows configures the Windows VM backend.
 type Windows struct {
-	Enabled       bool        `toml:"enabled"`
-	MaxConcurrent int         `toml:"max_concurrent"` // licences; required when enabled
-	Image         string      `toml:"image"`          // dockurr/windows
-	SSHUser       string      `toml:"ssh_user"`
-	SSHKeyFile    string      `toml:"ssh_key_file"`
-	RunnerDir     string      `toml:"runner_dir"` // inside the guest
-	WorkDir       string      `toml:"work_dir"`   // inside the guest, wiped per job
+	Enabled       bool   `toml:"enabled"`
+	MaxConcurrent int    `toml:"max_concurrent"` // licences; required when enabled
+	Image         string `toml:"image"`          // dockurr/windows
+	SSHUser       string `toml:"ssh_user"`
+	SSHKeyFile    string `toml:"ssh_key_file"`
+	RunnerDir     string `toml:"runner_dir"` // inside the guest
+	WorkDir       string `toml:"work_dir"`   // inside the guest, wiped per job
+	// KeepWork keeps the runner's work folder (the checkouts) between jobs,
+	// at <work_dir>\_work, so a job that asks for it (checkout's
+	// `clean: false`) builds on the last run's output. Off by default.
+	KeepWork      bool        `toml:"keep_work"`
 	RunnerVersion string      `toml:"runner_version"`
 	TaskLogon     string      `toml:"task_logon"` // Interactive (default) or S4U
 	IdleTTL       Duration    `toml:"idle_ttl"`

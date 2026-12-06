@@ -29,3 +29,37 @@ func TestGitBashBeforeSystem32(t *testing.T) {
 		t.Fatal("Git's bin must lead PATH before the runner starts")
 	}
 }
+
+func TestWorkFolderGoesWithTheJobByDefault(t *testing.T) {
+	j := jobPaths{Runner: "home-ci-h-1", RunnerDir: `C:\actions-runner`, WorkRoot: `C:\rw`}
+	if !strings.HasPrefix(j.WorkFolder(), j.Dir()+`\`) {
+		t.Fatalf("work folder %s is outside the per-job dir %s", j.WorkFolder(), j.Dir())
+	}
+}
+
+func TestKeptWorkFolderOutlivesTheJob(t *testing.T) {
+	a := jobPaths{Runner: "home-ci-h-1", RunnerDir: `C:\actions-runner`, WorkRoot: `C:\rw`, KeepWork: true}
+	b := a
+	b.Runner = "home-ci-h-2"
+	if a.WorkFolder() != b.WorkFolder() {
+		t.Fatalf("two jobs of one slot got different work folders: %s, %s", a.WorkFolder(), b.WorkFolder())
+	}
+	if strings.HasPrefix(strings.ToLower(a.WorkFolder()), strings.ToLower(a.Dir())) {
+		t.Fatalf("kept work folder %s is inside the per-job dir %s, which cleanup deletes", a.WorkFolder(), a.Dir())
+	}
+	if a.WorkFolder() == a.ToolCache() {
+		t.Fatal("the work folder and the tool cache share a dir")
+	}
+	if !strings.Contains(startJobScript(a, "Interactive", false), a.WorkFolder()) {
+		t.Fatal("kept work folder is not created before the job")
+	}
+	// Cleanup names the folder only to find stray processes, never to remove it.
+	for _, line := range strings.Split(cleanupScript(a, true), "\n") {
+		if strings.Contains(line, "Remove-Item") && strings.Contains(line, a.WorkFolder()) {
+			t.Fatalf("cleanup removes the kept work folder: %s", line)
+		}
+	}
+	if !strings.Contains(a.killSnippet(0), a.WorkFolder()+`\`) {
+		t.Fatal("processes started from the kept work folder are not swept")
+	}
+}
