@@ -1,7 +1,8 @@
-// Package imagegc is the only path that prunes Docker images and build cache.
-// It never forces a removal, never touches an image any container (ours or
-// foreign) uses, and holds image pulls while it runs so a pull never loses
-// layers to a concurrent removal.
+// Package imagegc is the only path that prunes Docker images and build cache
+// and, when enabled, volumes no container uses.
+// It never forces a removal, never touches an image or volume any container
+// (ours or foreign) uses, and holds image pulls while it removes images so a
+// pull never loses layers to a concurrent removal.
 package imagegc
 
 import (
@@ -16,6 +17,7 @@ import (
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/system"
+	"github.com/docker/docker/api/types/volume"
 	"github.com/docker/docker/client"
 )
 
@@ -34,6 +36,8 @@ type Docker interface {
 	ImageInspect(ctx context.Context, id string, opts ...client.ImageInspectOption) (image.InspectResponse, error)
 	ImageRemove(ctx context.Context, id string, opts image.RemoveOptions) ([]image.DeleteResponse, error)
 	BuildCachePrune(ctx context.Context, opts build.CachePruneOptions) (*build.CachePruneReport, error)
+	VolumeList(ctx context.Context, opts volume.ListOptions) (volume.ListResponse, error)
+	VolumeRemove(ctx context.Context, id string, force bool) error
 }
 
 // Config configures a Collector.
@@ -46,6 +50,8 @@ type Config struct {
 	CheckEvery    time.Duration // Loop polling period; 0 = 1m
 	DrainTimeout  time.Duration // max wait for in-flight pulls; 0 = 2m
 	Protect       []string      // image refs/IDs never removed (e.g. the runner image)
+	Volumes       VolumeConfig  // unused volumes; zero value = left alone
+	Stamp         string        // file recording the last pass, so Interval survives restarts; "" = not kept
 	Log           *slog.Logger  // nil = discard
 
 	// Overridable for tests.
@@ -63,6 +69,8 @@ type Result struct {
 	AbortedPulls   bool // a pull was in flight; pass stopped early
 	DrainTimedOut  bool
 	DiskPercentWas int
+	Volumes        []string // volumes removed (in a dry run: that would have been)
+	VolumesFailed  int      // volumes Docker refused to remove
 }
 
 // Collector runs the GC.
@@ -102,7 +110,7 @@ func New(cfg Config) (*Collector, error) {
 // the watermark, or Interval has elapsed since the last pass. It returns when
 // ctx is done.
 func (c *Collector) Loop(ctx context.Context) {
-	last := c.cfg.Now()
+	last := c.lastPass()
 	t := time.NewTicker(c.cfg.CheckEvery)
 	defer t.Stop()
 	for {
@@ -117,12 +125,14 @@ func (c *Collector) Loop(ctx context.Context) {
 		}
 		res, err := c.Run(ctx)
 		last = c.cfg.Now()
+		c.markPass(last)
 		if err != nil {
 			c.log.Warn("image gc failed", "reason", reason, "error", err.Error())
 			continue
 		}
 		c.log.Info("image gc finished", "reason", reason, "removed", len(res.Removed),
-			"image_bytes", res.ImageBytes, "cache_bytes", res.CacheBytes, "aborted", res.AbortedPulls)
+			"image_bytes", res.ImageBytes, "cache_bytes", res.CacheBytes, "aborted", res.AbortedPulls,
+			"volumes", len(res.Volumes), "volumes_failed", res.VolumesFailed, "volumes_dry_run", c.cfg.Volumes.DryRun)
 	}
 }
 
@@ -151,6 +161,17 @@ func (c *Collector) Run(ctx context.Context) (Result, error) {
 	var res Result
 	if pct, err := c.diskPercent(ctx); err == nil {
 		res.DiskPercentWas = pct
+	}
+
+	// Volumes first and outside the pull gate: they hold no image content, and
+	// removing many must neither hold pulls nor wait for them.
+	if c.cfg.Volumes.Enabled {
+		if err := c.pruneVolumes(ctx, &res); err != nil {
+			if ctx.Err() != nil {
+				return res, ctx.Err()
+			}
+			c.log.Warn("volume gc failed", "error", err.Error())
+		}
 	}
 
 	for _, g := range c.cfg.Gates {

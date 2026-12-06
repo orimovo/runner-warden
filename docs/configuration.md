@@ -64,9 +64,16 @@ rerun_on_runner_loss = true
 cancel_closed_prs = true
 cancel_deleted_branches = true
 
-[image_gc]
-high_watermark_percent = 85
-unused_for = "24h"
+[image_gc]                       # unused images and build cache; never an image a container uses, never during a pull
+high_watermark_percent = 85      # run when the Docker disk is this full...
+interval = "20h"                 # ...and at least this often (kept across restarts)
+unused_for = "24h"               # only images and build cache untouched this long
+
+[volume_gc]                      # volumes no container uses, in the same pass; see "Disk reclaim"
+enabled = false                  # opt-in: also removes volumes runner-warden did not create
+min_age = "24h"                  # only volumes older than this
+keep = ["my-cache-*"]            # path.Match globs on volume names never removed; default none
+dry_run = false                  # true: log what would be removed, remove nothing
 
 [[target]]
 org = "my-org"                   # org-level runners (needs admin:org)
@@ -191,6 +198,18 @@ A job with no rule setting `mem` learns its cost: after 3 runs (cancelled runs a
 CPU is learned the same way for jobs on this host whose rule sets no `cpus`: the monitor samples each runner's CPU every 15 seconds, and after 3 runs a job reserves the p90 of its average CPU over recent runs plus 15%, at least 0.25 CPU and at most `cpu_budget`, instead of `default_job_cpus`. A guards job that mostly waits stops holding 2 CPUs, so the default `cpu_budget` (every CPU outside `reserved_cores`) fits as many jobs as the host can really run, and `cpu_overcommit` is rarely needed. Jobs on other machines reserve nothing here and learn nothing. CPU is compressible, so a job reserves what it uses on average, not its bursts: a burst only slows its neighbours. The finish log shows `peak_cpu` and `avg_cpu` in millicpus.
 
 The slice's `MemoryMax` is the backstop: a job that exceeds its estimate is OOM-killed (reported in `status` and logs) instead of the host freezing.
+
+## Disk reclaim
+
+One pass reclaims Docker disk on this host, when the Docker disk reaches `image_gc.high_watermark_percent` or every `image_gc.interval`. It is safe while jobs run: nothing a container uses (running or stopped) is ever removed, and no removal is forced.
+
+| Reclaimed | Only when | Setting |
+|---|---|---|
+| Images | No container uses them, not `linux.image`, last pulled or tagged over `unused_for` ago. New pulls are held and running ones awaited first; a pass that sees a pull start stops | `[image_gc]`, on |
+| Build cache | Untouched for `unused_for`, and the image step was not stopped by a pull | `[image_gc]`, on |
+| Volumes | No container uses them, local driver without options, name matches no `keep` glob, older than `min_age` **and** older than every runner now on this host (so nothing a job in flight created) | `[volume_gc]`, off |
+
+⚠️ `volume_gc` removes any matching volume on the host, not only ones jobs made: a volume of a stopped-and-removed compose stack, for example. List in `keep` every named volume that must outlive its containers (shared dependency caches, app data), run once with `dry_run = true` and read `runner-warden logs` (`volume gc would remove volume`), then turn `dry_run` off. Other machines (`[[linux.host]]`) are not covered.
 
 ## Build tools
 

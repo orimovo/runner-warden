@@ -110,6 +110,13 @@ func daemonCmd() *cobra.Command {
 							UnusedFor:     cfg.ImageGC.UnusedFor.D(),
 							Protect:       []string{cfg.Linux.Image},
 							Log:           log.With("component", "imagegc"),
+							Volumes: imagegc.VolumeConfig{
+								Enabled: cfg.VolumeGC.Enabled,
+								MinAge:  cfg.VolumeGC.MinAge.D(),
+								Keep:    cfg.VolumeGC.Keep,
+								DryRun:  cfg.VolumeGC.DryRun,
+							},
+							Stamp: filepath.Join(cfg.StateDir, "imagegc.last"),
 						})
 						if err != nil {
 							return nil, nil, err
