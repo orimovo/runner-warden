@@ -7,25 +7,62 @@ permissions:
   packages: write
   id-token: write # keyless cosign
 jobs:
+  # The runner image changes far less often than the code. A release whose
+  # image files are unchanged gives the last release's image the new tags
+  # (seconds) in place of building both architectures again (8 minutes, the
+  # arm64 half under emulation). It is still rebuilt once the last one is a
+  # month old, so the packages in it don't go stale.
   runner-image:
     runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/runner-warden-runner
+      MAX_AGE_DAYS: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          fetch-depth: 0 # the previous tag
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Reuse the last release's image if nothing in it changed
+        id: reuse
+        run: |
+          build() { echo "Building: $1"; echo "from=" >> "$GITHUB_OUTPUT"; exit 0; }
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_REF_NAME}^" 2> /dev/null) || build "no earlier release"
+          git diff --quiet "$prev" "$GITHUB_REF_NAME" -- images/runner || build "images/runner changed since $prev"
+          created=$(docker buildx imagetools inspect "$IMAGE:$prev" --format '{{ (index .Image "linux/amd64").Created }}' 2> /dev/null) \
+            || build "no image for $prev"
+          for arch in amd64 arm64; do
+            docker buildx imagetools inspect "$IMAGE:$prev" --format "{{ (index .Image \"linux/$arch\").Created }}" > /dev/null 2>&1 \
+              || build "the image for $prev has no linux/$arch"
+          done
+          built=$(date -u -d "${created:0:19}" +%s) || build "can't read when the image for $prev was built ($created)"
+          age=$(( ($(date -u +%s) - built) / 86400 ))
+          [ "$age" -lt "$MAX_AGE_DAYS" ] || build "the image for $prev is $age days old"
+          echo "Reusing the image of $prev ($age days old)."
+          echo "from=$prev" >> "$GITHUB_OUTPUT"
+      - name: Give the last image this release's tags
+        if: steps.reuse.outputs.from != ''
+        env:
+          FROM: ${{ steps.reuse.outputs.from }}
+        run: docker buildx imagetools create -t "$IMAGE:$GITHUB_REF_NAME" -t "$IMAGE:latest" "$IMAGE:$FROM"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: steps.reuse.outputs.from == ''
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        if: steps.reuse.outputs.from == ''
         with:
           context: images/runner
           platforms: linux/amd64,linux/arm64
           push: true
+          # No layer cache: the Dockerfile is one install step, so a cache
+          # would miss whenever the file changes and, when it doesn't, hand
+          # the monthly rebuild the old packages it is there to replace.
           tags: |
-            ghcr.io/${{ github.repository_owner }}/runner-warden-runner:${{ github.ref_name }}
-            ghcr.io/${{ github.repository_owner }}/runner-warden-runner:latest
+            ${{ env.IMAGE }}:${{ github.ref_name }}
+            ${{ env.IMAGE }}:latest
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.description=runner-warden default runner image
