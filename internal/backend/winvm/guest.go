@@ -52,18 +52,19 @@ type jobPaths struct {
 	Runner    string // runner name
 	RunnerDir string // actions runner install
 	WorkRoot  string // windows.work_dir
-	KeepWork  bool   // windows.keep_work, on a machine that runs one job at a time
+	KeepWork  bool   // the work folder is the slot's kept one (windows.keep_work)
+	Slot      int    // the runner's job slot on its machine; 0/1 = the first
 }
 
 func (j jobPaths) Dir() string { return winJoin(j.WorkRoot, j.Runner) }
 
 // WorkFolder is where the runner checks repos out. By default it is inside
-// the job dir and goes with it. With keep_work it is one folder that outlives
-// jobs (no .rw-job marker, so the sweep keeps it): a checkout with
-// `clean: false` then finds the last run's build output at the same path.
+// the job dir and goes with it. With keep_work it is one folder per job slot
+// that outlives jobs (no .rw-job marker, so the sweep keeps it): a checkout
+// with `clean: false` then finds the last run's build output at the same path.
 func (j jobPaths) WorkFolder() string {
 	if j.KeepWork {
-		return winJoin(j.WorkRoot, "_work")
+		return slotDir(winJoin(j.WorkRoot, "_work"), j.Slot)
 	}
 	return winJoin(j.Dir(), "_work")
 }

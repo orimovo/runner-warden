@@ -127,9 +127,12 @@ type Pool struct {
 	pkgMu      sync.Mutex        // one EnsurePackages at a time
 	lastActive map[string]time.Time
 	runners    map[string]*runnerRec
-	execs      map[string]Exec
-	logBytes   map[string]int64
-	vmLocks    map[string]*sync.Mutex
+	// held are job slots promised to runners that have not started yet: the
+	// kept work folder is per slot and goes into the JIT config before Start.
+	held     map[string]heldSlot
+	execs    map[string]Exec
+	logBytes map[string]int64
+	vmLocks  map[string]*sync.Mutex
 
 	versionMu sync.Mutex
 	version   string // resolved runner version
@@ -221,7 +224,7 @@ func newPool(cfg Config, api dockerAPI, exec func(config.WindowsVM) (Exec, error
 		now: time.Now, sleep: sleepCtx,
 		vms: map[string]config.WindowsVM{}, up: map[string]bool{}, ready: map[string]bool{},
 		claims: map[string]int{}, stopping: map[string]bool{}, lastActive: map[string]time.Time{}, pkgDone: map[string]string{},
-		runners: map[string]*runnerRec{}, execs: map[string]Exec{}, logBytes: map[string]int64{}, vmLocks: map[string]*sync.Mutex{},
+		held: map[string]heldSlot{}, runners: map[string]*runnerRec{}, execs: map[string]Exec{}, logBytes: map[string]int64{}, vmLocks: map[string]*sync.Mutex{},
 		version: cfg.Windows.RunnerVersion,
 	}
 	for _, v := range cfg.Windows.Members() {
@@ -253,28 +256,31 @@ func (p *Pool) vm(name string) (config.WindowsVM, error) {
 
 func (p *Pool) paths(runner string) jobPaths {
 	p.mu.Lock()
-	slot, vm := 0, ""
+	defer p.mu.Unlock()
+	slot, keep := 0, false
 	if r := p.runners[runner]; r != nil {
-		slot, vm = r.Slot, r.VM
+		slot, keep = r.Slot, r.KeepWork
+	} else if h, ok := p.held[runner]; ok {
+		slot, keep = h.Slot, true
 	}
-	p.mu.Unlock()
 	return jobPaths{
 		Runner: runner, RunnerDir: slotDir(p.cfg.Windows.RunnerDir, slot),
-		WorkRoot: p.cfg.Windows.WorkDir, KeepWork: p.keepsWork(vm),
+		WorkRoot: p.cfg.Windows.WorkDir, KeepWork: keep, Slot: slot,
 	}
 }
 
-// keepsWork reports whether vm's work folder outlives its jobs: keep_work, on
-// a machine that runs one job at a time. Jobs that run side by side would
-// share the folder, and the folder is named before a job has its slot.
-func (p *Pool) keepsWork(vm string) bool {
-	v, ok := p.vms[vm]
-	return ok && p.cfg.Windows.KeepWork && v.JobSlots() == 1
+// heldSlot is a job slot promised to a runner before it starts.
+type heldSlot struct {
+	VM   string
+	Slot int
+	At   time.Time
 }
 
-// slotDir is the runner install of a job slot: slot 1 (and 0, a runner from
-// before slots) uses runner_dir, slot n uses runner_dir-s<n>, so concurrent
-// runners never share .runner, credentials or _diag.
+// heldSlotTTL is how long a promised slot is kept from other runners. Start
+// follows the JIT config within seconds; a runner that never starts (its JIT
+// config failed) must not hold the slot for good.
+const heldSlotTTL = 2 * time.Minute
+
 func slotDir(base string, slot int) string {
 	if slot <= 1 {
 		return base
@@ -299,6 +305,13 @@ func (p *Pool) freeSlotLocked(vm string) (int, bool) {
 	for _, r := range p.runners {
 		if r.VM == vm {
 			used[max(r.Slot, 1)] = true
+		}
+	}
+	for name, h := range p.held {
+		if p.now().Sub(h.At) > heldSlotTTL {
+			delete(p.held, name)
+		} else if h.VM == vm {
+			used[max(h.Slot, 1)] = true
 		}
 	}
 	for s := 1; s <= p.vms[vm].JobSlots(); s++ {
@@ -366,10 +379,23 @@ func (p *Pool) VMFor(runner string) (string, bool) {
 // WorkFolder is the absolute guest work folder for the JIT config's
 // WorkFolder setting. The runner resolves it with Path.Combine(root, folder),
 // so an absolute path wins (unverified against the runner source).
+//
+// With keep_work the folder is the kept one of a job slot, so the slot is
+// chosen here and held for the runner until Start takes it. With no slot free
+// the runner gets the per-job folder.
 func (p *Pool) WorkFolder(vm, runner string) string {
-	j := p.paths(runner)
-	j.KeepWork = p.keepsWork(vm) // the runner is not on record yet
-	return j.WorkFolder()
+	if p.cfg.Windows.KeepWork {
+		p.mu.Lock()
+		if _, known := p.runners[runner]; !known {
+			if _, ok := p.held[runner]; !ok {
+				if slot, free := p.freeSlotLocked(vm); free {
+					p.held[runner] = heldSlot{VM: vm, Slot: slot, At: p.now()}
+				}
+			}
+		}
+		p.mu.Unlock()
+	}
+	return p.paths(runner).WorkFolder()
 }
 
 func (p *Pool) busyLocked(vm string) bool {

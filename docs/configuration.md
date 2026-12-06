@@ -138,7 +138,7 @@ targets = ["my-org"]
 
 ### Keeping the work folder (`keep_work`)
 
-By default each Windows job checks out into a new folder (`<work_dir>\<runner>\_work`) that is deleted with the job, so every build starts from nothing. `keep_work = true` gives the runner one folder that stays: `<work_dir>\_work`.
+By default each Windows job checks out into a new folder (`<work_dir>\<runner>\_work`) that is deleted with the job, so every build starts from nothing. `keep_work = true` gives the runner one folder that stays: `<work_dir>\_work` (a host that runs several jobs at once has one per job slot: `_work-s2`, `_work-s3`, …).
 
 | Aspect | Behaviour |
 |---|---|
@@ -146,7 +146,7 @@ By default each Windows job checks out into a new folder (`<work_dir>\<runner>\_
 | To use it | The workflow must ask: `actions/checkout` with `clean: false`. The default checkout still runs `git clean` and starts fresh |
 | What still goes | The job's own dir (JIT config, log, TEMP) and stray processes started from the work folder |
 | Trust | A job can read and change what an earlier job left, across every target the machine serves. Keep it off where targets do not trust each other |
-| Where | VMs, and hosts that run one job at a time. A host with `max_concurrent` > 1 keeps the per-job folder: its jobs would share the kept one |
+| Where | VMs and hosts. Jobs that run side by side on a host never share a folder; a repo may be checked out once per slot, so a job can land in a slot whose build is older |
 | Disk | Nothing trims the folder: checkouts of repos no longer built stay until removed by hand |
 
 ## Windows hosts
