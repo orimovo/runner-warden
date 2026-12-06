@@ -113,7 +113,7 @@ Kill = cancel run via API → force-cancel → stop then kill labelled container
 | Pooled | Pool of copies per cache + owner. Job checks out the warmest free copy; none free → new copy seeded by reflink/copy of the warmest idle one. Returned at job end. Pool follows peak concurrency; idle copies deleted after `pool_idle_ttl` (7 d) or LRU under disk pressure; in-use copies never evicted. VM guests use the same logic with cache disks |
 | Injection | Proxy mounts them into the job's own `container:` as well as the runner |
 | Never shared | Workspace, temp, home, credentials, lockfiles |
-| Volumes | Every job volume labelled and removed at job end, incl. anonymous ones |
+| Volumes | Every job volume labelled and removed at job end, incl. anonymous ones. Volumes dockerd makes itself carry no label (a named volume first mentioned in a container create, e.g. a buildx builder's state; the anonymous volume of a container a job removed): opt-in `volume_gc` removes volumes no container uses, older than `min_age` and than every runner on the host, outside a `keep` list |
 | Image GC | Only proxy-pulled images; only when no pull in flight (new pulls held briefly); at 85% disk or every 20 h for images unused > 24 h |
 | Private registries | `credentials:` in the workflow with `GITHUB_TOKEN` + `packages: read` [U]. `doctor` flags private images without credentials |
 | `actions/cache` | Untouched; report flags redundancy |

@@ -86,6 +86,7 @@ type Config struct {
 	Hang      Hang      `toml:"hang"`
 	Stale     Stale     `toml:"stale"`
 	ImageGC   ImageGC   `toml:"image_gc"`
+	VolumeGC  VolumeGC  `toml:"volume_gc"`
 	AutoCache AutoCache `toml:"auto_cache"`
 	Caches    []Cache   `toml:"cache"`
 	Costs     []Cost    `toml:"cost"`
@@ -390,6 +391,16 @@ type ImageGC struct {
 	UnusedFor     Duration `toml:"unused_for"`
 }
 
+// VolumeGC configures removing Docker volumes that no container uses, in the
+// image GC pass. Off unless Enabled: it also removes volumes runner-warden did
+// not create (most of what jobs leave behind carries no label).
+type VolumeGC struct {
+	Enabled bool     `toml:"enabled"`
+	MinAge  Duration `toml:"min_age"`
+	Keep    []string `toml:"keep"`    // path.Match globs on volume names never removed
+	DryRun  bool     `toml:"dry_run"` // log what would be removed, remove nothing
+}
+
 // Cache is a host directory shared with jobs.
 type Cache struct {
 	Name          string `toml:"name"`
@@ -619,6 +630,7 @@ func (c *Config) ApplyDefaults() {
 	}
 	defDur(&c.ImageGC.Interval, 20*time.Hour)
 	defDur(&c.ImageGC.UnusedFor, 24*time.Hour)
+	defDur(&c.VolumeGC.MinAge, 24*time.Hour)
 
 	for i := range c.Caches {
 		if c.Caches[i].Mode == "" {
@@ -671,6 +683,16 @@ func (c *Config) Validate() error {
 		} else if _, err := path.Match(p, ""); err != nil {
 			add("linux.persistent_names %q: %v", p, err)
 		}
+	}
+	for _, p := range c.VolumeGC.Keep {
+		if p == "" {
+			add("volume_gc.keep: empty pattern")
+		} else if _, err := path.Match(p, ""); err != nil {
+			add("volume_gc.keep %q: %v", p, err)
+		}
+	}
+	if c.VolumeGC.MinAge < 0 {
+		add("volume_gc.min_age must not be negative")
 	}
 	if c.Limits.Lanes < 0 || c.Limits.MaxParked < 0 {
 		add("limits.lanes and limits.max_parked must not be negative")

@@ -11,6 +11,7 @@ import (
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/system"
+	"github.com/docker/docker/api/types/volume"
 	"github.com/docker/docker/client"
 )
 
@@ -25,6 +26,11 @@ type fakeDocker struct {
 	failRemove map[string]bool
 	cachePrune int
 	onRemove   func(ref string)
+
+	vols          []*volume.Volume
+	volListOpts   []volume.ListOptions
+	volRemoved    []string
+	volRemoveFail map[string]bool
 }
 
 func (f *fakeDocker) Info(context.Context) (system.Info, error) {
@@ -62,6 +68,21 @@ func (f *fakeDocker) BuildCachePrune(_ context.Context, o build.CachePruneOption
 		return nil, errors.New("until filter required")
 	}
 	return &build.CachePruneReport{CachesDeleted: []string{"a"}, SpaceReclaimed: 10}, nil
+}
+
+func (f *fakeDocker) VolumeList(_ context.Context, o volume.ListOptions) (volume.ListResponse, error) {
+	f.volListOpts = append(f.volListOpts, o)
+	return volume.ListResponse{Volumes: f.vols}, nil
+}
+func (f *fakeDocker) VolumeRemove(_ context.Context, name string, force bool) error {
+	if force {
+		return errors.New("force must never be set")
+	}
+	if f.volRemoveFail[name] {
+		return errors.New("in use")
+	}
+	f.volRemoved = append(f.volRemoved, name)
+	return nil
 }
 
 type fakeGate struct {

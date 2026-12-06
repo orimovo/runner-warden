@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const sample = `
@@ -72,6 +73,9 @@ func TestValidateRejects(t *testing.T) {
 		"relative bind":       `prefix="my-ci"` + "\n[limits]\nmemory_budget=\"1GiB\"\n[linux]\nenabled=true\nallowed_binds=[\"data\"]\n",
 		"bad persistent glob": `prefix="my-ci"` + "\n[limits]\nmemory_budget=\"1GiB\"\n[linux]\nenabled=true\npersistent_names=[\"dev-[\"]\n",
 		"empty persistent":    `prefix="my-ci"` + "\n[limits]\nmemory_budget=\"1GiB\"\n[linux]\nenabled=true\npersistent_names=[\"\"]\n",
+		"bad volume keep":     `prefix="my-ci"` + "\n[limits]\nmemory_budget=\"1GiB\"\n[linux]\nenabled=true\n[volume_gc]\nkeep=[\"dev-[\"]\n",
+		"empty volume keep":   `prefix="my-ci"` + "\n[limits]\nmemory_budget=\"1GiB\"\n[linux]\nenabled=true\n[volume_gc]\nkeep=[\"\"]\n",
+		"negative volume age": `prefix="my-ci"` + "\n[limits]\nmemory_budget=\"1GiB\"\n[linux]\nenabled=true\n[volume_gc]\nmin_age=\"-1h\"\n",
 		"unknown key":         `prefix="my-ci"` + "\nbogus=1\n[limits]\nmemory_budget=\"1GiB\"\n[linux]\nenabled=true\n",
 		"overcommit too high": `prefix="my-ci"` + "\n[limits]\nmemory_budget=\"1GiB\"\ncpu_overcommit=5\n[linux]\nenabled=true\n",
 		"overcommit below 1":  `prefix="my-ci"` + "\n[limits]\nmemory_budget=\"1GiB\"\ncpu_overcommit=0.5\n[linux]\nenabled=true\n",
@@ -252,5 +256,25 @@ func TestAutoCacheConfig(t *testing.T) {
 	}
 	if _, err := Load(write(t, base+"[auto_cache]\nscope=\"everyone\"\n")); err == nil {
 		t.Fatal("bad scope accepted")
+	}
+}
+
+func TestVolumeGCIsOptIn(t *testing.T) {
+	c, err := Load(write(t, sample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.VolumeGC.Enabled || c.VolumeGC.DryRun || len(c.VolumeGC.Keep) != 0 {
+		t.Fatalf("volume gc must be off by default: %+v", c.VolumeGC)
+	}
+	if c.VolumeGC.MinAge.D() != 24*time.Hour {
+		t.Fatalf("min_age default: %v", c.VolumeGC.MinAge.D())
+	}
+	c, err = Load(write(t, sample+"\n[volume_gc]\nenabled = true\nmin_age = \"36h\"\nkeep = [\"my-cache-*\"]\ndry_run = true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.VolumeGC.Enabled || !c.VolumeGC.DryRun || c.VolumeGC.MinAge.D() != 36*time.Hour || len(c.VolumeGC.Keep) != 1 {
+		t.Fatalf("volume gc parsed: %+v", c.VolumeGC)
 	}
 }
