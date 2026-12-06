@@ -95,8 +95,12 @@ jobs:
   ci-ok:
     if: always()
     needs: [changes, test, lint, snapshot, example-image, codeql]
+    # Reads the needs context and times this run's jobs against the
+    # repo's test-time-limit property.
+    permissions:
+      actions: read
     runs-on: ubuntu-latest
     steps:
-      - uses: orimovo/mergify-config/ci-ok@2fd5c3296141f976814fd36b3149636e14b668ad # v1
+      - uses: orimovo/mergify-config/ci-ok@81697642bc6169369ab4ac3ec1f395bcaed50a54 # v1
         with:
           needs: ${{ toJSON(needs) }}
