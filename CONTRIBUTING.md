@@ -25,3 +25,13 @@ RW_DOCKER_TESTS=1 go test ./internal/backend/docker/... ./internal/dockerproxy/.
 ## Project CI
 
 CI runs on GitHub-hosted runners only. This project must never run its own CI on self-hosted runners: a public repo would execute fork PRs on a maintainer's machine.
+
+## Merging
+
+| Step | What happens |
+|---|---|
+| Open the PR as a draft | CI runs. Docs-only changes skip the heavy jobs |
+| Mark it ready | Mergify squash-merges it once `ci-ok` is green |
+| Hold it | `gh pr ready --undo`, or the `do-not-merge` label |
+
+PRs from forks and from bots are not merged on their own: a maintainer comments `@mergifyio queue`. The queue policy lives in [orimovo/mergify-config](https://github.com/orimovo/mergify-config).
