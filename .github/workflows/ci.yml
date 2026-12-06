@@ -10,7 +10,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  # Docs-only pull requests skip the heavy jobs; ci-ok still reports.
+  # Pull requests that touch only docs or CI's own config skip the heavy
+  # jobs; ci-ok still reports. A workflow GitHub can't read starts no run,
+  # so ci-ok never reports and the pull request can't merge.
   changes:
     runs-on: ubuntu-latest
     permissions:
@@ -20,6 +22,15 @@ jobs:
     steps:
       - id: c
         uses: orimovo/mergify-config/changes@2fd5c3296141f976814fd36b3149636e14b668ad # v1
+        with:
+          # The action's own list, and what configures CI and the merge queue.
+          inert: |
+            **/*.md
+            docs/**
+            LICENSE
+            LICENSE.*
+            .github/**
+            .mergify.yml
   test:
     needs: changes
     if: needs.changes.outputs.code == 'true'
