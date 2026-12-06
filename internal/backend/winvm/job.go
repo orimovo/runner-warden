@@ -98,12 +98,28 @@ func (p *Pool) Start(ctx context.Context, spec core.RunnerSpec) (core.Handle, er
 	}
 	rec := &runnerRec{Name: spec.Name, VM: vm, StartedAt: p.now()}
 	p.mu.Lock()
-	slot, ok := p.freeSlotLocked(vm)
+	// The slot WorkFolder held for this runner: its JIT config names that
+	// slot's kept work folder.
+	held, kept := p.held[spec.Name]
+	delete(p.held, spec.Name)
+	kept = kept && held.VM == vm
+	for _, r := range p.runners {
+		if kept && r.VM == vm && max(r.Slot, 1) == max(held.Slot, 1) {
+			// The hold ran out and another runner has the slot: its folder
+			// is not this runner's to share.
+			p.mu.Unlock()
+			return core.Handle{}, ErrBusy
+		}
+	}
+	slot, ok := held.Slot, kept
+	if !kept {
+		slot, ok = p.freeSlotLocked(vm)
+	}
 	if !ok {
 		p.mu.Unlock()
 		return core.Handle{}, ErrBusy
 	}
-	rec.Slot = slot
+	rec.Slot, rec.KeepWork = slot, kept
 	p.runners[spec.Name] = rec
 	if p.claims[vm] > 0 {
 		p.claims[vm]--
@@ -301,6 +317,9 @@ func (p *Pool) Cleanup(ctx context.Context, runnerName string) error {
 	rec := p.runners[runnerName]
 	p.mu.Unlock()
 	if rec == nil {
+		p.mu.Lock()
+		delete(p.held, runnerName) // a runner that never started
+		p.mu.Unlock()
 		return nil
 	}
 	if p.Up(rec.VM) && !rec.Restarted {

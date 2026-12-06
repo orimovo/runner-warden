@@ -233,26 +233,78 @@ func TestHostRunsSeveralJobs(t *testing.T) {
 	}
 }
 
-func TestKeepWorkOnlyWhereOneJobRuns(t *testing.T) {
+func TestKeptWorkFolderIsPerSlot(t *testing.T) {
 	f := newHostFixture(t)
 	f.pool.cfg.Windows.KeepWork = true
-	// A VM runs one job: its work folder stays, the same for every runner.
-	if got := f.pool.WorkFolder("a", "rw-h1-1"); got != `C:\rw\_work` || got != f.pool.WorkFolder("a", "rw-h1-2") {
-		t.Fatalf("a VM's kept work folder: %s", got)
-	}
-	if got := f.pool.WorkFolder("pc", "rw-h1-1"); got != `C:\rw\_work` {
-		t.Fatalf("a one-job host's kept work folder: %s", got)
-	}
-	// Jobs side by side would share it: such a host keeps the per-job folder.
 	v := f.pool.vms["pc"]
 	v.Slots = 2
 	f.pool.vms["pc"] = v
-	if got := f.pool.WorkFolder("pc", "rw-h1-1"); got != `C:\rw\rw-h1-1\_work` {
-		t.Fatalf("a two-job host's work folder: %s", got)
+
+	// Two runners about to start on a two-job host: a kept folder each.
+	one, two := f.pool.WorkFolder("pc", "rw-h1-1"), f.pool.WorkFolder("pc", "rw-h1-2")
+	if one != `C:\rw\_work` || two != `C:\rw\_work-s2` {
+		t.Fatalf("kept work folders: %s, %s", one, two)
 	}
-	// Off, nothing changes.
-	f.pool.cfg.Windows.KeepWork = false
+	if again := f.pool.WorkFolder("pc", "rw-h1-1"); again != one {
+		t.Fatalf("asking twice moved the runner: %s then %s", one, again)
+	}
+	// No slot left: the per-job folder, never a shared kept one.
+	if got := f.pool.WorkFolder("pc", "rw-h1-3"); got != `C:\rw\rw-h1-3\_work` {
+		t.Fatalf("work folder with every slot held: %s", got)
+	}
+	// A runner that never starts gives its slot back.
+	if err := f.pool.Cleanup(context.Background(), "rw-h1-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.pool.WorkFolder("pc", "rw-h1-4"); got != one {
+		t.Fatalf("freed slot's folder was not reused: %s", got)
+	}
+	// So does one whose hold ran out.
+	f.pool.now = func() time.Time { return time.Now().Add(2 * heldSlotTTL) }
+	if got := f.pool.WorkFolder("pc", "rw-h1-5"); got != one {
+		t.Fatalf("expired hold still kept its slot: %s", got)
+	}
+}
+
+func TestKeepWorkOffChangesNothing(t *testing.T) {
+	f := newHostFixture(t)
 	if got := f.pool.WorkFolder("a", "rw-h1-1"); got != `C:\rw\rw-h1-1\_work` {
 		t.Fatalf("work folder with keep_work off: %s", got)
+	}
+	if len(f.pool.held) != 0 {
+		t.Fatal("a slot was held with keep_work off")
+	}
+}
+
+func TestStartUsesTheHeldSlotsKeptFolder(t *testing.T) {
+	f := newHostFixture(t)
+	f.pool.cfg.Windows.KeepWork = true
+	v := f.pool.vms["pc"]
+	v.Slots = 2
+	f.pool.vms["pc"] = v
+	ctx := context.Background()
+
+	// The second runner to ask starts first: each still gets its own slot.
+	first, second := f.pool.WorkFolder("pc", "rw-h1-1"), f.pool.WorkFolder("pc", "rw-h1-2")
+	if _, err := f.pool.Start(ctx, spec("rw-h1-2", "pc")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Start(ctx, spec("rw-h1-1", "pc")); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"rw-h1-1": first, "rw-h1-2": second} {
+		if got := f.pool.WorkFolder("pc", name); got != want {
+			t.Fatalf("%s runs in %s, its JIT config says %s", name, got, want)
+		}
+	}
+	if len(f.pool.held) != 0 {
+		t.Fatal("a started runner still holds a promise")
+	}
+	// Cleanup takes the job dir and leaves the kept folder for the next job.
+	if err := f.pool.Cleanup(ctx, "rw-h1-2"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.pool.WorkFolder("pc", "rw-h1-3"); got != second {
+		t.Fatalf("the next job in the slot got %s, not the kept %s", got, second)
 	}
 }
