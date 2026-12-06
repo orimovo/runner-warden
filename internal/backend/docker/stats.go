@@ -9,8 +9,8 @@ import (
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/docker/docker/api/types/container"
 
-	"github.com/kylepantall/runner-warden/internal/core"
-	"github.com/kylepantall/runner-warden/internal/naming"
+	"github.com/orimovo/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/naming"
 )
 
 // runnerStats keeps cumulative counters monotonic: when a job container is

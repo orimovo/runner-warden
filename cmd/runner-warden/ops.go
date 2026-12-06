@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/kylepantall/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/config"
 )
 
 func drainCmd() *cobra.Command {

@@ -7,9 +7,9 @@ package linuxhost
 import (
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/autocache"
-	"github.com/kylepantall/runner-warden/internal/config"
-	"github.com/kylepantall/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/autocache"
+	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 // Operations an agent serves.

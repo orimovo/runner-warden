@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/config"
-	"github.com/kylepantall/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 // Needs a Linux host with KVM, Docker and a provisioned VM. Run with

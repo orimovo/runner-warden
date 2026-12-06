@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/core"
-	gh "github.com/kylepantall/runner-warden/internal/github"
+	"github.com/orimovo/runner-warden/internal/core"
+	gh "github.com/orimovo/runner-warden/internal/github"
 )
 
 // CommandRunner runs an external command (systemctl); injectable for tests.

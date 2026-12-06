@@ -22,12 +22,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/kylepantall/runner-warden/internal/assets"
-	"github.com/kylepantall/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/assets"
+	"github.com/orimovo/runner-warden/internal/config"
 )
 
 const (
-	releaseRepo = "kylepantall/runner-warden"
+	releaseRepo = "orimovo/runner-warden"
 	maxArchive  = 200 << 20
 )
 

@@ -10,7 +10,7 @@ import (
 
 	"github.com/docker/docker/api/types/container"
 
-	"github.com/kylepantall/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/config"
 )
 
 func TestOEMFilesEmbedded(t *testing.T) {

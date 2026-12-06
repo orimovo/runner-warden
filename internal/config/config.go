@@ -18,8 +18,8 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/docker/go-units"
 
-	"github.com/kylepantall/runner-warden/internal/core"
-	"github.com/kylepantall/runner-warden/internal/naming"
+	"github.com/orimovo/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/naming"
 )
 
 // SchemaVersion is bumped on incompatible config changes.
@@ -549,7 +549,7 @@ func (c *Config) ApplyDefaults() {
 		c.Limits.CPUOvercommit = 1
 	}
 
-	def(&c.Linux.Image, "ghcr.io/kylepantall/runner-warden-runner:latest")
+	def(&c.Linux.Image, "ghcr.io/orimovo/runner-warden-runner:latest")
 	def(&c.Linux.DockerSocket, "/var/run/docker.sock")
 	if c.Linux.RunnerUID == 0 {
 		c.Linux.RunnerUID = 1001

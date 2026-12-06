@@ -3,7 +3,7 @@ package scheduler
 import (
 	"testing"
 
-	"github.com/kylepantall/runner-warden/internal/admission"
+	"github.com/orimovo/runner-warden/internal/admission"
 )
 
 func TestRuleMaxConcurrentCapsMatchingJobs(t *testing.T) {

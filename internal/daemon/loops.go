@@ -7,10 +7,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/autocache"
-	"github.com/kylepantall/runner-warden/internal/core"
-	"github.com/kylepantall/runner-warden/internal/hookapi"
-	"github.com/kylepantall/runner-warden/internal/scheduler"
+	"github.com/orimovo/runner-warden/internal/autocache"
+	"github.com/orimovo/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/hookapi"
+	"github.com/orimovo/runner-warden/internal/scheduler"
 )
 
 // WindowsPool is the extra surface of the Windows VM backend.

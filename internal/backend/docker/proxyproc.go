@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/dockerproxy"
+	"github.com/orimovo/runner-warden/internal/dockerproxy"
 )
 
 // proxyLauncher runs `runner-warden proxy --spec <file>` as a unit that is

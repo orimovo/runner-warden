@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/admission"
-	"github.com/kylepantall/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/admission"
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 const tickInterval = 10 * time.Second

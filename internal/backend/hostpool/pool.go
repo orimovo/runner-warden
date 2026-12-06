@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/autocache"
-	"github.com/kylepantall/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/autocache"
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 // HostEnv in a RunnerSpec's Env names the remote host to start it on. The

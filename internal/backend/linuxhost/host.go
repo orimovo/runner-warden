@@ -17,8 +17,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/autocache"
-	"github.com/kylepantall/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/autocache"
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 // Commander runs a command line on the host with stdin (an SSH session).

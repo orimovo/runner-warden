@@ -10,7 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/kylepantall/runner-warden/internal/scheduler"
+	"github.com/orimovo/runner-warden/internal/scheduler"
 )
 
 // DefaultMaxHookConns caps simultaneous connections across all runner hook

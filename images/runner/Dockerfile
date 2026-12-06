@@ -1,7 +1,7 @@
 # Default runner image: the official Actions runner plus the tools self-hosted
 # workflows commonly expect on the host (docker compose, gh, make, ...).
 # Built and published by the release workflow as
-# ghcr.io/kylepantall/runner-warden-runner:<version> and :latest.
+# ghcr.io/orimovo/runner-warden-runner:<version> and :latest.
 ARG RUNNER_IMAGE=ghcr.io/actions/actions-runner:latest
 FROM ${RUNNER_IMAGE}
 

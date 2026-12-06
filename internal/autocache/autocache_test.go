@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 func TestScope(t *testing.T) {

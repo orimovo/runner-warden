@@ -10,7 +10,7 @@ import (
 	"github.com/actions/scaleset"
 	"github.com/actions/scaleset/listener"
 
-	"github.com/kylepantall/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 // DefaultRunnerGroupID is the id of the default runner group. Repo-level scale

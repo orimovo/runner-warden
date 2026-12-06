@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/admission"
-	"github.com/kylepantall/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/admission"
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 const gib = int64(1 << 30)

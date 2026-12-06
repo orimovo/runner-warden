@@ -1,4 +1,4 @@
-module github.com/kylepantall/runner-warden
+module github.com/orimovo/runner-warden
 
 go 1.27.4
 

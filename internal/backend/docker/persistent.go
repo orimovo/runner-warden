@@ -6,8 +6,8 @@ import (
 
 	"github.com/docker/docker/api/types/container"
 
-	"github.com/kylepantall/runner-warden/internal/core"
-	"github.com/kylepantall/runner-warden/internal/naming"
+	"github.com/orimovo/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/naming"
 )
 
 // Persistent lists this instance's running persistent containers with their

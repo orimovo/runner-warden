@@ -8,7 +8,7 @@ import (
 
 	"github.com/docker/docker/api/types/image"
 
-	"github.com/kylepantall/runner-warden/internal/pulllock"
+	"github.com/orimovo/runner-warden/internal/pulllock"
 )
 
 func lockedDocker() *fakeDocker {

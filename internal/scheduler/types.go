@@ -9,9 +9,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/admission"
-	"github.com/kylepantall/runner-warden/internal/config"
-	"github.com/kylepantall/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/admission"
+	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 // LaneKey identifies one lane scale set (<prefix>-<os>-l<Lane>).

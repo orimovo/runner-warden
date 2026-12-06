@@ -11,7 +11,7 @@ import (
 
 	"github.com/google/go-github/v93/github"
 
-	"github.com/kylepantall/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 // Typed REST errors.

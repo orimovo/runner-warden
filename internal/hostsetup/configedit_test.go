@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kylepantall/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/config"
 )
 
 const base = `# my config

@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kylepantall/runner-warden/internal/config"
-	"github.com/kylepantall/runner-warden/internal/core"
-	gh "github.com/kylepantall/runner-warden/internal/github"
-	"github.com/kylepantall/runner-warden/internal/hookapi"
-	"github.com/kylepantall/runner-warden/internal/scheduler"
-	"github.com/kylepantall/runner-warden/internal/store"
+	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/core"
+	gh "github.com/orimovo/runner-warden/internal/github"
+	"github.com/orimovo/runner-warden/internal/hookapi"
+	"github.com/orimovo/runner-warden/internal/scheduler"
+	"github.com/orimovo/runner-warden/internal/store"
 )
 
 const (
