@@ -20,13 +20,16 @@ external_reserved = "0B"         # memory used by things outside runner-warden
 
 [linux]
 enabled = true
-image = "ghcr.io/orimovo/runner-warden-runner:latest"  # runner + docker compose, gh, make, terraform, php, ...
+image = "ghcr.io/actions/actions-runner:latest"  # what Linux jobs run in: this, or base, or dockerfile (see "The runner image")
+# base = "ubuntu:24.04"          # a Debian or Ubuntu image; runner-warden adds the Actions runner
+# dockerfile = "/etc/runner-warden/my-ci/Dockerfile"  # a Dockerfile of yours; runner-warden builds it
+# runner_version = "2.330.0"     # with base: pin the Actions runner (default: latest when built)
 runner_uid = 1001
 tmpfs_size = "8GiB"              # /tmp in runner containers
 persistent_names = ["my-device-*"]  # containers jobs create with a matching name outlive the runner
 allowed_images = ["ghcr.io/my-org/*"]  # images repos may pick in .github/runner-warden.yml; empty = off
 
-[[linux.build]]                  # a runner image runner-warden builds: linux.image + apt packages
+[[linux.build]]                  # a runner image runner-warden builds: the default image + apt packages
 name = "desktop"
 packages = ["clang", "cmake", "ninja-build", "pkg-config", "libgtk-3-dev"]
 
@@ -211,13 +214,121 @@ One pass reclaims Docker disk on this host, when the Docker disk reaches `image_
 
 ⚠️ `volume_gc` removes any matching volume on the host, not only ones jobs made: a volume of a stopped-and-removed compose stack, for example. List in `keep` every named volume that must outlive its containers (shared dependency caches, app data), run once with `dry_run = true` and read `runner-warden logs` (`volume gc would remove volume`), then turn `dry_run` off. Other machines (`[[linux.host]]`) are not covered.
 
+## The runner image
+
+Every Linux job runs in a container of the default runner image. `setup` asks which one to use; name it one of three ways in `[linux]` (set only one).
+
+| Key | You give | runner-warden does |
+|---|---|---|
+| `image` | An image that already holds the Actions runner. Default: GitHub's own `ghcr.io/actions/actions-runner:latest` (Ubuntu, the runner, git, the docker CLI) | Pulls it at each start |
+| `base` | Any Debian or Ubuntu image, e.g. `ubuntu:24.04` or your company's base | Builds an image from it with a `runner` user (uid `runner_uid`, passwordless sudo), git, curl and the Actions runner in `/home/runner` |
+| `dockerfile` | The absolute path of a Dockerfile on this host, owned by root and not writable by others (whoever can edit it chooses what every job runs in) | Builds it. An edit is a new image at the next restart |
+
+| Topic | Detail |
+|---|---|
+| Setup | Asks on the first run. Flags: `--image`, `--base-image`, `--dockerfile`, `--example-dockerfile` (writes the example below to `/etc/runner-warden/<instance>/Dockerfile` and uses it; an existing file is kept) |
+| What an image needs | The Actions runner in `/home/runner`, a user with uid `runner_uid` (1001), and `setpriv` (package `util-linux`). `base` and GitHub's image give you all three |
+| `base` extras | No docker CLI or other tools unless the base has them: add them with `[[linux.build]]`, or switch to a Dockerfile |
+| Freshness | A built image (`base`, `dockerfile`) is rebuilt without the cache at a start once it is over 7 days old, so the base image and the runner inside keep up. GitHub stops serving runners that fall too far behind; `runner_version` pins one, which is then yours to bump |
+| Runner download | `base` fetches the runner from GitHub's releases over HTTPS, without a checksum. For a verified, repeatable image use a Dockerfile `FROM ghcr.io/actions/actions-runner:<version>` |
+| First start | A built image is built before the service answers: a few minutes the first time, and again at a start after the 7 days. `[[linux.build]]` images on top of it are rebuilt with it |
+| Other hosts | Each `[[linux.host]]` pulls or builds the same image itself |
+
+### Private images
+
+Pulls are anonymous unless the instance has a sign-in for the image's registry.
+
+```bash
+# GitHub's registry, with the token this instance already uses (needs read:packages)
+sudo runner-warden registry login ghcr.io --github-token
+
+# any registry: the password or token comes from stdin, never an argument
+gh auth token | sudo runner-warden registry login ghcr.io -u my-user --password-stdin
+```
+
+| Topic | Detail |
+|---|---|
+| Commands | `registry login <host>`, `registry logout <host>`, `registry list` (hosts and user names, never passwords) |
+| Checked | `login` asks the registry first and stores nothing when refused (`--no-verify` skips that) |
+| Stored | `/etc/runner-warden/<instance>/registries.json`, readable by root only. Not in `config.toml`, never logged |
+| Used for | Pulling the default image, per-job images and the `FROM` image of anything runner-warden builds. Read at each pull: no restart needed |
+| Setup | When the chosen image is private at `ghcr.io` and the instance's GitHub token can read it, `setup` offers to use that token (`--ghcr-login` says yes for an unattended run; it is never stored unasked). For another registry, sign in first: `sudo runner-warden --instance <prefix> registry login <host> ...` works before `setup` |
+| Other hosts | Sign-ins are not sent over SSH: run `registry login` on each `[[linux.host]]` too |
+| Refused pull | The error names the registry and the `registry login` command |
+
+⚠️ A sign-in also applies to the images repos pick in `.github/runner-warden.yml`. Anyone who can open a pull request can then run a job in any private image that both matches `linux.allowed_images` and is readable by the sign-in. Keep `allowed_images` narrow, and prefer a token that can only read packages over the instance's own token.
+
+### An example to start from
+
+A cut-down version of the image runner-warden's own CI uses, with each step explained: [`images/example/Dockerfile`](../images/example/Dockerfile). `setup --example-dockerfile` writes it beside the config for you to edit, and CI builds it on every change so it keeps working.
+
+```dockerfile
+# An example runner image to start your own from. It is a cut-down version of
+# the image runner-warden's own CI uses (images/runner/Dockerfile).
+#
+# Use it one of two ways:
+#   - let runner-warden build it: copy this file to the host, edit it, and set
+#       [linux]
+#       dockerfile = "/etc/runner-warden/<instance>/Dockerfile"
+#     (`runner-warden setup` offers to do both). An edit is picked up at the
+#     next restart: the image is rebuilt because its tag follows the file.
+#   - build and push it yourself, then set  image = "ghcr.io/my-org/my-runner:1"
+#     and, for a private image, run `runner-warden registry login ghcr.io`.
+#
+# The one rule for a runner image: GitHub's runner must be in /home/runner,
+# owned by a user called "runner". Starting FROM GitHub's image gives you that.
+# To start from plain Debian or Ubuntu, set  base = "ubuntu:24.04"  in the
+# config and runner-warden adds the runner for you.
+
+# GitHub's own runner image: Ubuntu, the runner, git and the docker CLI.
+# Pin a version tag in place of "latest" for builds you can repeat.
+FROM ghcr.io/actions/actions-runner:latest
+
+# Installing needs root; the last line hands back to the runner user.
+USER root
+
+# Docker sets this to amd64 or arm64, so one file builds for both.
+ARG TARGETARCH
+
+RUN set -eux; \
+    # 1. Tools from the distribution: add the packages your workflows call.
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      build-essential ca-certificates make rsync wget zip zstd; \
+    \
+    # 2. A tool from its vendor's apt repository (here the GitHub CLI): add
+    #    the signing key and the source, then install as usual.
+    install -d -m 0755 /etc/apt/keyrings; \
+    wget -qO /etc/apt/keyrings/githubcli.gpg https://cli.github.com/packages/githubcli-archive-keyring.gpg; \
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli.gpg] https://cli.github.com/packages stable main" \
+      > /etc/apt/sources.list.d/github-cli.list; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends gh; \
+    \
+    # 3. A tool shipped as one binary (here docker compose): download it for
+    #    this architecture. Pin a version in the URL for repeatable builds.
+    arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    case "$arch" in amd64) carch=x86_64 ;; arm64) carch=aarch64 ;; *) echo "unsupported $arch"; exit 1 ;; esac; \
+    install -d /usr/local/lib/docker/cli-plugins; \
+    wget -qO /usr/local/lib/docker/cli-plugins/docker-compose \
+      "https://github.com/docker/compose/releases/latest/download/docker-compose-linux-${carch}"; \
+    chmod 0755 /usr/local/lib/docker/cli-plugins/docker-compose; \
+    \
+    # Keep the image small, and fail the build now if a tool is broken.
+    rm -rf /var/lib/apt/lists/*; \
+    gh --version; docker compose version
+
+# Jobs run as this user. Leave it last.
+USER runner
+```
+
 ## Build tools
 
 Declare what jobs need; runner-warden installs it, so new machines need nothing by hand.
 
 | OS | Declare | runner-warden does |
 |---|---|---|
-| Linux | `[[linux.build]] name + packages`, used by `[[cost]] image = "<name>"` | Builds `FROM linux.image` with the apt packages on first use, on this host and on each `[[linux.host]]`. The tag hashes the base and packages, so an edit means a fresh build and an unchanged one is never rebuilt |
+| Linux | `[[linux.build]] name + packages`, used by `[[cost]] image = "<name>"` | Builds `FROM` the default runner image with the apt packages on first use, on this host and on each `[[linux.host]]`. The tag hashes the base and packages, so an edit means a fresh build and an unchanged one is never rebuilt |
 | Windows | `[[windows.package]] id + override` | Installs, with winget, each package a VM or host doesn't list: every 2 minutes for members that are up, and before a job on a member not yet checked. `override` (installer arguments) only applies at first install |
 
 ## Automatic caches
@@ -253,10 +364,10 @@ Skipping `actions/cache` where runner-warden keeps the cache (a job's own `env:`
 
 ## Per-project runner images
 
-Keep the default image lean; projects that need more ship their own image built `FROM` it.
+Keep the default image lean; projects that need more ship their own image built `FROM` it (or from any image that meets [what an image needs](#the-runner-image)).
 
 ```dockerfile
-FROM ghcr.io/orimovo/runner-warden-runner:v0.1.4
+FROM ghcr.io/actions/actions-runner:latest
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends openjdk-17-jdk && rm -rf /var/lib/apt/lists/*
 ```
@@ -272,10 +383,10 @@ jobs:                                  # first match wins; workflow-file/job-nam
 
 | Rule | Detail |
 |---|---|
-| Precedence | `[[cost]] image` → repo file → `linux.image` |
+| Precedence | `[[cost]] image` → repo file → the default runner image |
 | Allowlist | Repo images are used only if they match `linux.allowed_images` (`*` stops at `/`); empty list = repo file ignored |
 | Which file | Read from the workflow's ref (a PR can change it), cached 1 min; reusable workflows from another repo read the default branch |
-| Pulls | Anonymous, when missing or last pulled over 1h ago. Same ref = one local copy; images sharing a base share its layers. For private registries, `docker pull` on the host first (a local copy is used when a pull fails) |
+| Pulls | When missing or last pulled over 1h ago, with the registry's sign-in if there is one ([private images](#private-images)), else anonymous. Same ref = one local copy; images sharing a base share its layers. A local copy is used when a pull fails |
 | Failure | Missing, invalid or disallowed file, or an image that cannot be pulled → default image, logged |
 | Base | The image must keep the runner, `setpriv` and uid 1001 from the base |
 

@@ -64,25 +64,26 @@ func daemonCmd() *cobra.Command {
 					bs := map[core.OS]core.Backend{}
 					if cfg.Linux.Enabled {
 						b, err := docker.New(docker.Config{
-							Instance:        cfg.Instance,
-							Prefix:          cfg.Prefix,
-							HostID:          hostID,
-							StateDir:        cfg.StateDir,
-							Image:           cfg.Linux.Image,
-							DockerSocket:    cfg.Linux.DockerSocket,
-							Slice:           naming.Slice(cfg.Instance),
-							RunnerUID:       cfg.Linux.RunnerUID,
-							TmpfsSize:       int64(cfg.Linux.TmpfsSize),
-							OOMScoreAdj:     cfg.Linux.OOMScoreAdj,
-							HookBinary:      exe,
-							HookDir:         daemon.HookDir(cfg.Instance),
-							AllowedBinds:    cfg.Linux.AllowedBinds,
-							PersistentNames: cfg.Linux.PersistentNames,
-							CacheBinds:      binds,
-							CacheEnv:        env,
-							Builds:          cfg.Linux.BuiltImages(),
-							LogLevel:        cfg.LogLevel,
-							Log:             log.With("backend", "linux"),
+							Instance:         cfg.Instance,
+							Prefix:           cfg.Prefix,
+							HostID:           hostID,
+							StateDir:         cfg.StateDir,
+							Image:            cfg.Linux.RunnerImage(),
+							DockerSocket:     cfg.Linux.DockerSocket,
+							Slice:            naming.Slice(cfg.Instance),
+							RunnerUID:        cfg.Linux.RunnerUID,
+							TmpfsSize:        int64(cfg.Linux.TmpfsSize),
+							OOMScoreAdj:      cfg.Linux.OOMScoreAdj,
+							HookBinary:       exe,
+							HookDir:          daemon.HookDir(cfg.Instance),
+							AllowedBinds:     cfg.Linux.AllowedBinds,
+							PersistentNames:  cfg.Linux.PersistentNames,
+							CacheBinds:       binds,
+							CacheEnv:         env,
+							Builds:           cfg.Linux.BuiltImages(),
+							RegistryAuthFile: config.RegistryAuthPath(cfg.Instance),
+							LogLevel:         cfg.LogLevel,
+							Log:              log.With("backend", "linux"),
 						})
 						if err != nil {
 							return nil, nil, err
@@ -108,7 +109,7 @@ func daemonCmd() *cobra.Command {
 							HighWatermark: cfg.ImageGC.HighWatermark,
 							Interval:      cfg.ImageGC.Interval.D(),
 							UnusedFor:     cfg.ImageGC.UnusedFor.D(),
-							Protect:       []string{cfg.Linux.Image},
+							Protect:       []string{cfg.Linux.RunnerImage()},
 							Log:           log.With("component", "imagegc"),
 							Volumes: imagegc.VolumeConfig{
 								Enabled: cfg.VolumeGC.Enabled,
@@ -195,7 +196,7 @@ func newLinuxHosts(cfg *config.Config, hostID, exe string, local *docker.Backend
 		return nil, fmt.Errorf("linux host ssh key: %w", err)
 	}
 	agent := linuxhost.AgentConfig{
-		Instance: cfg.Instance, Prefix: cfg.Prefix, HostID: hostID, Image: cfg.Linux.Image,
+		Instance: cfg.Instance, Prefix: cfg.Prefix, HostID: hostID, Image: cfg.Linux.RunnerImage(),
 		RunnerUID: cfg.Linux.RunnerUID, TmpfsSize: int64(cfg.Linux.TmpfsSize), OOMScoreAdj: cfg.Linux.OOMScoreAdj,
 		AllowedBinds: cfg.Linux.AllowedBinds, Caches: cfg.Caches, LogLevel: cfg.LogLevel,
 		Builds: cfg.Linux.BuiltImages(),

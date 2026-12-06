@@ -32,6 +32,8 @@ curl -fsSL https://raw.githubusercontent.com/orimovo/runner-warden/main/packagin
 sudo runner-warden setup --prefix my-ci --org my-org --repo me/tool
 ```
 
+Setup asks which image Linux jobs run in: GitHub's runner image (the default), an image of yours, a Debian or Ubuntu image that runner-warden adds the runner to, or a Dockerfile (an example is provided). Private images work after `sudo runner-warden registry login <registry>`. See [the runner image](docs/configuration.md#the-runner-image).
+
 Then change workflows to `runs-on: my-ci-linux` (setup opens a PR per repo for you). `runs-on: my-ci` also works for Linux.
 
 More machines: run `sudo runner-warden host add` once per machine. It asks what kind of machine it is and how to reach it, shows the one step to run there (trusting this instance's SSH key), checks it, offers to fix what's missing (Docker Engine in WSL, a WSL keep-alive task) and restarts the service.
@@ -56,6 +58,7 @@ Needs: Linux with systemd and cgroup v2, Docker 25+, `gh` logged in as a user wi
 | `host add` | Wizard: link another machine (Linux, WSL on a Windows PC, Windows, Mac with tart) over SSH, check and fix it, add it to the config |
 | `host list` | Linked machines and whether they are reachable |
 | `windows host-script\|host-setup <host>` | Prepare a separate Windows machine as a host by hand |
+| `registry login\|logout\|list` | Sign in to an image registry, to pull private runner images |
 | `config validate` | Validate the config |
 | `update [--check]` | Update to the latest release (checksum + signature verified), then restart instances; running jobs survive |
 | `uninstall [--purge]` | Stop the service, delete its scale sets, containers, VM containers and slice; `--purge` also removes config, token and state |
