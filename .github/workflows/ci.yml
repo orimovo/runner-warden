@@ -9,7 +9,19 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # Docs-only pull requests skip the heavy jobs; ci-ok still reports.
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      code: ${{ steps.c.outputs.code }}
+    steps:
+      - id: c
+        uses: orimovo/mergify-config/changes@2fd5c3296141f976814fd36b3149636e14b668ad # v1
   test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -26,6 +38,8 @@ jobs:
           RW_DOCKER_TESTS: "1"
       - run: ./scripts/govulncheck.sh
   lint:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,6 +48,8 @@ jobs:
           go-version-file: go.mod
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
   snapshot:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,6 +63,8 @@ jobs:
           version: v2.20.3
           args: release --snapshot --clean --skip=sign,sbom
   codeql:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -60,3 +78,13 @@ jobs:
         with:
           languages: go
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+  # The one check the organization ruleset requires. It runs always, so a
+  # failed or cancelled job above turns it red instead of leaving it skipped.
+  ci-ok:
+    if: always()
+    needs: [changes, test, lint, snapshot, codeql]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: orimovo/mergify-config/ci-ok@2fd5c3296141f976814fd36b3149636e14b668ad # v1
+        with:
+          needs: ${{ toJSON(needs) }}
