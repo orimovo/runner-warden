@@ -1,0 +1,23 @@
+name: Keep pull requests up to date
+
+# When the default branch moves, merges it into each open pull request that is behind, so each one's own CI runs on
+# current code. The work is in orimovo/mergify-config (README: "Keeping pull requests up to date").
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+concurrency:
+  group: update-open-prs
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+  checks: read
+
+jobs:
+  update:
+    uses: orimovo/mergify-config/.github/workflows/update-open-prs.yml@main
+    secrets:
+      token: ${{ secrets.PR_UPDATE_TOKEN }}
