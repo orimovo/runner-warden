@@ -1291,18 +1291,54 @@ func (s *Scheduler) grantLoop() {
 			byID[c.w.ID] = c
 		}
 		admission.SortFair(ws, s.granted(), s.weight)
+		s.runningFirst(ws, byID)
 		oldest := s.oldestWaiter()
 		progressed := false
+		// claimed is set once a running job is left waiting for this host:
+		// what frees up here is its, so nothing after it may take local
+		// resources.
+		claimed := false
 		for _, w := range ws {
-			if s.tryGrant(byID[w.ID], oldest) {
+			c := byID[w.ID]
+			if s.tryGrant(c, oldest, claimed) {
 				progressed = true
 				break
+			}
+			if s.running(c) && s.fitsEver(c.rec) {
+				claimed = true
 			}
 		}
 		if !progressed {
 			return
 		}
 	}
+}
+
+// running reports a parked candidate whose job GitHub has started: it waits
+// in the job-started hook, so its timeout-minutes is already ticking. A held
+// job, or one whose parked runner has not started it yet, is still queued at
+// GitHub, where waiting costs it nothing.
+func (s *Scheduler) running(c cand) bool {
+	return c.parked && c.rec.phase == pBound
+}
+
+// runningFirst moves running jobs ahead of every other candidate, the one
+// that started first (closest to its timeout) first; the rest keep their
+// fair order.
+func (s *Scheduler) runningFirst(ws []admission.Waiter, byID map[string]cand) {
+	slices.SortStableFunc(ws, func(a, b admission.Waiter) int {
+		ca, cb := byID[a.ID], byID[b.ID]
+		ra, rb := s.running(ca), s.running(cb)
+		switch {
+		case ra && rb:
+			return cmp.Or(ca.rec.startedAt.Compare(cb.rec.startedAt), cmp.Compare(ca.rec.seq, cb.rec.seq))
+		case ra:
+			return -1
+		case rb:
+			return 1
+		}
+		return 0
+	})
 }
 
 // liveCounts counts runners: all on this host (max_runners is a host limit),
@@ -1319,10 +1355,13 @@ func (s *Scheduler) liveCounts(t core.Target) (all, target int) {
 	return
 }
 
-func (s *Scheduler) tryGrant(c cand, oldest *admission.Waiter) bool {
+// tryGrant grants c if it may go now. claimed means a running job is already
+// waiting for this host, so c may only take a remote machine.
+func (s *Scheduler) tryGrant(c cand, oldest *admission.Waiter, claimed bool) bool {
 	rec := c.rec
-	// The oldest waiter blocks only what competes with it for this host.
-	blocked := oldest != nil && s.policy().Blocks(*oldest, c.w, s.now())
+	// The oldest waiter blocks only what competes with it for this host. A
+	// running job is never blocked by it: it is already using up its timeout.
+	blocked := claimed || (!s.running(c) && oldest != nil && s.policy().Blocks(*oldest, c.w, s.now()))
 	if c.parked && blocked {
 		return false
 	}
