@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -280,13 +279,8 @@ func runSetup(cmd *cobra.Command, o setupOpts) error {
 	if err := img.apply(out, cfg, token); err != nil {
 		return err
 	}
-	if cfg.ControlGroup == "" {
-		cfg.ControlGroup = defaultControlGroup
-	}
-	if u, err := ensureControlGroup(ctx, cfg.ControlGroup); err != nil {
+	if err := ensureGroup(ctx, cfg.ControlGroup); err != nil {
 		fmt.Fprintf(out, "! control group %s: %v (only root can use the CLI until this is fixed)\n", cfg.ControlGroup, err)
-	} else if u != "" {
-		fmt.Fprintf(out, "✓ %s may use runner-warden without sudo (group %s; log in again for it to apply)\n", u, cfg.ControlGroup)
 	}
 	cfgBefore, _ := os.ReadFile(config.Path(cfg.Instance))
 	if err := cfg.Save(config.Path(cfg.Instance)); err != nil {
@@ -316,6 +310,9 @@ func runSetup(cmd *cobra.Command, o setupOpts) error {
 		return fmt.Errorf("service did not come up: %w (journalctl -u runner-warden@%s)", err, cfg.Instance)
 	}
 	fmt.Fprintln(out, "✓ daemon up, scale sets live")
+	if err := grantAccess(ctx, os.Getenv("SUDO_USER"), func(s string) { fmt.Fprintf(out, "✓ %s\n", s) }); err != nil {
+		fmt.Fprintf(out, "! %v (only root can use the CLI until this is fixed)\n", err)
+	}
 
 	if o.sweep != "none" {
 		step(out, "Label sweep")
@@ -548,10 +545,6 @@ func serviceCommands(inst string, changed, autoUpdate bool) [][]string {
 
 const systemdDir = "/etc/systemd/system"
 
-// defaultControlGroup owns the control socket, so its members run status,
-// drain, cleanup and update without sudo.
-const defaultControlGroup = "runner-warden"
-
 // setupWithSudo is setup run without root: it says what needs admin rights
 // and why, then runs itself again under sudo with the same arguments.
 func setupWithSudo(out io.Writer, yes bool) error {
@@ -559,7 +552,7 @@ func setupWithSudo(out io.Writer, yes bool) error {
 	for _, s := range []string{
 		"write the config and token under " + config.EtcDir,
 		"install and start the runner-warden@ systemd service and its job slice",
-		"create the " + defaultControlGroup + " group and add you to it, so other commands need no sudo",
+		"create the " + config.DefaultControlGroup + " group and add you to it, so other commands need no sudo",
 	} {
 		fmt.Fprintf(out, "    %s %s\n", ui.Mark("item"), s)
 	}
@@ -578,27 +571,6 @@ func setupWithSudo(out io.Writer, yes bool) error {
 		return err
 	}
 	return syscall.Exec(sudo, append([]string{"sudo", "--", exe}, os.Args[1:]...), os.Environ()) //nolint:gosec // re-runs this binary with the person's own arguments
-}
-
-// ensureControlGroup creates the group if needed and adds the person who ran
-// sudo to it. It returns that person's name when it added them.
-func ensureControlGroup(ctx context.Context, group string) (string, error) {
-	if _, err := user.LookupGroup(group); err != nil {
-		if out, err := exec.CommandContext(ctx, "groupadd", "--system", group).CombinedOutput(); err != nil {
-			return "", fmt.Errorf("groupadd: %w: %s", err, strings.TrimSpace(string(out)))
-		}
-	}
-	u := os.Getenv("SUDO_USER")
-	if u == "" || u == "root" {
-		return "", nil
-	}
-	if _, err := user.Lookup(u); err != nil {
-		return "", nil
-	}
-	if out, err := exec.CommandContext(ctx, "usermod", "-aG", group, u).CombinedOutput(); err != nil { //nolint:gosec // SUDO_USER is a real account (looked up above); usermod takes it as one argument
-		return "", fmt.Errorf("usermod: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return u, nil
 }
 
 func waitDaemon(ctx context.Context, cfg *config.Config, timeout time.Duration) error {

@@ -113,7 +113,9 @@ type Config struct {
 	StateDir      string `toml:"state_dir"`
 	CacheDir      string `toml:"cache_dir"`
 	LogLevel      string `toml:"log_level"`
-	ControlGroup  string `toml:"control_group"` // group owning the control socket (0660)
+	// ControlGroup owns the control socket (0660): its members use the CLI
+	// without sudo. Default "runner-warden"; "root" keeps it to root.
+	ControlGroup string `toml:"control_group"`
 
 	GitHub    GitHub    `toml:"github"`
 	Limits    Limits    `toml:"limits"`
@@ -674,6 +676,10 @@ func (c *Config) Save(file string) error {
 	return os.Rename(tmp, file)
 }
 
+// DefaultControlGroup owns the control socket unless control_group says
+// otherwise.
+const DefaultControlGroup = "runner-warden"
+
 // ApplyDefaults fills every unset field. Prefix has no default.
 func (c *Config) ApplyDefaults() {
 	if c.SchemaVersion == 0 {
@@ -698,6 +704,7 @@ func (c *Config) ApplyDefaults() {
 		}
 	}
 	def(&c.StateDir, filepath.Join(StateDir, c.Instance))
+	def(&c.ControlGroup, DefaultControlGroup)
 	def(&c.CacheDir, filepath.Join(CacheDir, c.Instance))
 	def(&c.LogLevel, "info")
 	def(&c.GitHub.TokenFile, filepath.Join(EtcDir, c.Instance, "token"))

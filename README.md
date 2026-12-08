@@ -34,7 +34,7 @@ No sudo: as your own user the installer puts the CLI in `~/.local/bin` (and offe
 runner-warden setup --prefix my-ci --org my-org --repo me/tool
 ```
 
-`setup` is the one command that needs admin rights: it lists the steps that need them and runs itself under `sudo`. It also adds you to the `runner-warden` group, which owns the service's control socket, so every other command (`status`, `drain`, `cleanup`, `update`) works without sudo once you log in again.
+`setup` is the one command that needs admin rights: it lists the steps that need them and runs itself under `sudo`. Every other command (`status`, `drain`, `cleanup`, `update`) works without sudo: the control socket belongs to the `runner-warden` group (`control_group`; `"root"` keeps it to root). The first time you run one and aren't in that group yet, the CLI asks for your password once, adds you, and carries on under the group straight away, with no need to log in again.
 
 Setup asks which image Linux jobs run in: GitHub's runner image (the default), an image of yours, a Debian or Ubuntu image that runner-warden adds the runner to, or a Dockerfile (an example is provided). Private images work after `sudo runner-warden registry login <registry>`. See [the runner image](docs/configuration.md#the-runner-image).
 
