@@ -85,6 +85,16 @@ type RunnerSpec struct {
 	Mounts    []Mount
 	Image     string // backend-specific; "" for default
 	Devices   []string
+	// KeepTools are the tool-cache pins the job's repo declares (keep_tools
+	// in .github/runner-warden.yml); nil when they could not be read, which
+	// leaves the repo's earlier pins in place.
+	KeepTools *ToolPins
+}
+
+// ToolPins are one repo's keep_tools.
+type ToolPins struct {
+	Repo     string   // owner/repo
+	Patterns []string // empty: the repo pins nothing
 }
 
 // Handle identifies a running runner inside a backend.
@@ -145,6 +155,7 @@ type ToolVersion struct {
 	Bytes    int64     `json:"bytes"`
 	LastUsed time.Time `json:"last_used"`
 	Pinned   bool      `json:"pinned,omitempty"`
+	PinnedBy string    `json:"pinned_by,omitempty"` // repo whose keep_tools pins it; "" for the host config
 }
 
 // TartVM is a VM or cached image on a Mac that runner-warden does not use.

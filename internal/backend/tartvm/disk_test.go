@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -315,5 +316,65 @@ func TestCleanupNowDryRunThenForReal(t *testing.T) {
 	_ = h.Adopt(ctx, core.Handle{RunnerName: runner})
 	if r := h.CleanupNow(ctx, false, 0); !strings.Contains(r.Error, "a job is running") {
 		t.Fatalf("must not clean under a running job: %+v", r)
+	}
+}
+
+// A repo's keep_tools land in the guest (for real, under sh) and pin the
+// matching versions until the repo has had no job here for pinLapse.
+func TestRepoPins(t *testing.T) {
+	home := t.TempDir()
+	h := New(Config{Instance: "main"})
+	run := func(script string) {
+		t.Helper()
+		cmd := exec.Command("/bin/sh", "-c", "set -u\n"+script)
+		cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	file := filepath.Join(home, "rw/main/tool-pins/acme__app")
+	run(h.pinScript(&core.ToolPins{Repo: "acme/app", Patterns: []string{"flutter/isolink-*", "bad;rm", "cocoapods"}}))
+	b, err := os.ReadFile(file) //nolint:gosec // a path under the test's temp dir
+	if err != nil || string(b) != "flutter/isolink-*\ncocoapods\n" {
+		t.Fatalf("%q %v", b, err)
+	}
+	if h.pinScript(nil) != "" || h.pinScript(&core.ToolPins{Repo: "../x"}) != "" {
+		t.Fatal("unknown pins or an unsafe repo must leave the guest alone")
+	}
+	run(h.pinScript(&core.ToolPins{Repo: "acme/app"})) // keep_tools removed
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatal("a repo that pins nothing must drop its pins")
+	}
+
+	now := time.Unix(1_800_000_000, 0)
+	out := toolLine("flutter/isolink-3.47.6", 4, now.Add(-400*24*time.Hour), time.Unix(0, 0)) +
+		toolLine("flutter/stable-3.24.0-arm64", 4, now, now) +
+		toolLine("cocoapods/1.15.0", 1, now, now) +
+		"pin\tacme__app\t3600\tflutter/isolink-*\n" +
+		fmt.Sprintf("pin\told__repo\t%d\tcocoapods\n", int64(31*24*3600))
+	ts := parseTools(out, nil, parsePins(out))
+	for _, tv := range ts {
+		want := tv.Name == "flutter/isolink-3.47.6"
+		if tv.Pinned != want || (want && tv.PinnedBy != "acme/app") {
+			t.Errorf("%+v", tv)
+		}
+	}
+	if v := pickEvictions(ts, 9*gb, DiskPolicy{ToolCacheMax: 8 * gb, ToolCacheTarget: 4 * gb}, false); len(v) != 2 || slices.ContainsFunc(v, func(t core.ToolVersion) bool { return t.Pinned }) {
+		t.Fatalf("evicted %v", v)
+	}
+}
+
+func TestStartRecordsRepoPins(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	f := &diskMac{fakeMac: fakeMac{guestAt: now, version: "2.400.0"}, guestKB: 50 * gb / 1024, hostKB: 100 * gb / 1024}
+	h := newDiskHost(t, f, now, DiskPolicy{})
+	ctx := context.Background()
+	_ = h.Probe(ctx)
+	if _, err := h.Start(ctx, core.RunnerSpec{Name: runner, JITConfig: "SkVU", KeepTools: &core.ToolPins{Repo: "acme/app", Patterns: []string{"flutter/isolink-*"}}}); err != nil {
+		t.Fatal(err)
+	}
+	last := f.calls[len(f.calls)-1].stdin
+	if !strings.Contains(last, `cat > "$P/acme__app" <<'PINS'`+"\nflutter/isolink-*\nPINS\n") {
+		t.Fatalf("start script lacks the pins:\n%s", last)
 	}
 }

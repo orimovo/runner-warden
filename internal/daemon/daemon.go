@@ -484,6 +484,9 @@ func (d *Daemon) StartRunner(ctx context.Context, l scheduler.LaneKey, g schedul
 		spec.Env[hostpool.HostEnv] = g.Host
 	}
 	scope := d.autoCache(&spec, l, g)
+	if l.OS == core.MacOS {
+		spec.KeepTools = d.keepTools(ctx, g.Job)
+	}
 	if l.OS == core.Linux {
 		if img := d.cfg.Linux.ResolveImage(d.runnerImage(ctx, g)); img != "" && g.Host != "" {
 			spec.Image = img // the host pulls it, falling back to the default

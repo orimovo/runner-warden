@@ -94,3 +94,24 @@ func TestWorkflowRefOnlyForOwnRepo(t *testing.T) {
 		t.Fatal("reusable workflow from another repo must read the default branch")
 	}
 }
+
+func TestKeepToolsFromRepo(t *testing.T) {
+	ctx := context.Background()
+	j := grantFor("ios").Job
+	d := imageDaemon(&fileAPI{fakeAPI: &fakeAPI{}, body: "keep_tools: [\"flutter/isolink-*\"]\n"})
+	if p := d.keepTools(ctx, j); p == nil || p.Repo != "acme/app" || len(p.Patterns) != 1 || p.Patterns[0] != "flutter/isolink-*" {
+		t.Fatalf("%+v", p)
+	}
+	d = imageDaemon(&fileAPI{fakeAPI: &fakeAPI{}, err: gh.ErrNotFound})
+	if p := d.keepTools(ctx, j); p == nil || len(p.Patterns) != 0 {
+		t.Fatalf("no file pins nothing: %+v", p)
+	}
+	for name, api := range map[string]*fileAPI{
+		"fetch failed": {fakeAPI: &fakeAPI{}, err: errors.New("boom")},
+		"invalid":      {fakeAPI: &fakeAPI{}, body: "keep_tools: [\"$(id)\"]\n"},
+	} {
+		if p := imageDaemon(api).keepTools(ctx, j); p != nil {
+			t.Fatalf("%s must keep the earlier pins: %+v", name, p)
+		}
+	}
+}

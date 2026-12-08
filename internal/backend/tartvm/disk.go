@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/orimovo/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/repoconf"
 )
 
 // DiskPolicy is how a host keeps its guest's disk in check.
@@ -62,6 +64,55 @@ U=` + h.usedDir() + `
 done | sort -u | while IFS= read -r p; do
   [ -d "$T/$p" ] && mkdir -p "$U/${p%%/*}" && touch "$U/$p"
 done; } >/dev/null 2>&1; true`
+}
+
+// pinsDir holds each repo's keep_tools, one file per repo; its mtime is the
+// repo's last job here, so pins of a repo that stopped running jobs lapse.
+func (h *Host) pinsDir() string { return base + h.cfg.Instance + `/tool-pins"` }
+
+// pinLapse is how long a repo's pins last after its last job on the host.
+const pinLapse = 30 * 24 * time.Hour
+
+var safeRepo = regexp.MustCompile(`^[a-z0-9_.-]+/[a-z0-9_.-]+$`)
+
+// pinScript records a repo's keep_tools in the guest ("" when they are
+// unknown, keeping its earlier pins). Patterns are checked by repoconf; a
+// pattern or repo name that is not shell-safe is dropped here as well.
+func (h *Host) pinScript(p *core.ToolPins) string {
+	if p == nil || !safeRepo.MatchString(p.Repo) || strings.Contains(p.Repo, "..") {
+		return ""
+	}
+	var lines []string
+	for _, pat := range p.Patterns {
+		if repoconf.ValidToolPattern(pat) {
+			lines = append(lines, pat)
+		}
+	}
+	f := `"$P/` + strings.ReplaceAll(p.Repo, "/", "__") + `"`
+	if len(lines) == 0 {
+		return "P=" + h.pinsDir() + "\nrm -f " + f + "\n"
+	}
+	return "P=" + h.pinsDir() + "\nmkdir -p \"$P\" && cat > " + f + " <<'PINS'\n" + strings.Join(lines, "\n") + "\nPINS\n"
+}
+
+// parsePins reads scanToolsScript's pin lines: pattern -> repo, for repos
+// whose last job here is within pinLapse.
+func parsePins(out string) map[string]string {
+	pins := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Split(strings.TrimSpace(line), "\t")
+		if len(f) != 4 || f[0] != "pin" || f[3] == "" {
+			continue
+		}
+		age, err := strconv.ParseInt(f[2], 10, 64)
+		if err != nil || time.Duration(age)*time.Second > pinLapse {
+			continue
+		}
+		if _, ok := pins[f[3]]; !ok {
+			pins[f[3]] = strings.ReplaceAll(f[1], "__", "/")
+		}
+	}
+	return pins
 }
 
 func (h *Host) setActive(runner string, on bool) (was bool) {
@@ -360,19 +411,24 @@ for v in */*; do [ -d "$v" ] || continue
   b=$(stat -f %B "$v" 2>/dev/null || echo 0)
   u=$(stat -f %m "$U/$v" 2>/dev/null || echo 0)
   printf 'tool\t%s\t%s\t%s\t%s\n' "$v" "${kb:-0}" "$b" "$u"
+done
+now=$(date +%s)
+for f in "$P"/*; do [ -f "$f" ] || continue
+  a=$((now - $(stat -f %m "$f")))
+  while IFS= read -r l; do printf 'pin\t%s\t%s\t%s\n' "${f##*/}" "$a" "$l"; done < "$f"
 done; true`
 
 func (h *Host) scanTools(ctx context.Context) ([]core.ToolVersion, error) {
-	out, err := h.guest(ctx, "T="+h.tools()+"\nU="+h.usedDir()+"\n"+scanToolsScript)
+	out, err := h.guest(ctx, "T="+h.tools()+"\nU="+h.usedDir()+"\nP="+h.pinsDir()+"\n"+scanToolsScript)
 	if err != nil {
 		return nil, err
 	}
-	return parseTools(out, h.cfg.Disk.Pinned), nil
+	return parseTools(out, h.cfg.Disk.Pinned, parsePins(out)), nil
 }
 
 // parseTools reads scanToolsScript's output, most recently used first. A
 // version never seen in use counts as used when it was installed.
-func parseTools(out string, pins []string) []core.ToolVersion {
+func parseTools(out string, pins []string, repoPins map[string]string) []core.ToolVersion {
 	var tools []core.ToolVersion
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Split(strings.TrimSpace(line), "\t")
@@ -382,8 +438,16 @@ func parseTools(out string, pins []string) []core.ToolVersion {
 		kb, _ := strconv.ParseInt(f[2], 10, 64)
 		born, _ := strconv.ParseInt(f[3], 10, 64)
 		used, _ := strconv.ParseInt(f[4], 10, 64)
-		tools = append(tools, core.ToolVersion{Name: f[1], Bytes: kb * 1024,
-			LastUsed: time.Unix(max(born, used), 0), Pinned: pinned(f[1], pins)})
+		t := core.ToolVersion{Name: f[1], Bytes: kb * 1024, LastUsed: time.Unix(max(born, used), 0), Pinned: pinned(f[1], pins)}
+		if !t.Pinned {
+			for _, pat := range slices.Sorted(maps.Keys(repoPins)) {
+				if pinned(f[1], []string{pat}) {
+					t.Pinned, t.PinnedBy = true, repoPins[pat]
+					break
+				}
+			}
+		}
+		tools = append(tools, t)
 	}
 	slices.SortStableFunc(tools, func(a, b core.ToolVersion) int { return b.LastUsed.Compare(a.LastUsed) })
 	return tools

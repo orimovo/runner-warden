@@ -124,7 +124,7 @@ targets = ["my-org"]             # add "macos" to the target's os list too
 # Homebrew, SwiftPM and CocoaPods caches.
 tool_cache_max = "10GiB"         # budget for the shared tool cache (_tool); default: none
 tool_cache_target = "8GiB"       # trimmed down to this; default 80% of the max
-tool_cache_pinned = ["flutter/custom-*"]  # tools or tool/version patterns never removed
+tool_cache_pinned = ["xcodes"]  # tools or tool/version patterns never removed; repos pin their own with keep_tools
 min_guest_free = "10GiB"         # free space the guest needs to take a job (default)
 min_host_free = "20GiB"          # free space the Mac's tart storage needs (default)
 
@@ -203,7 +203,7 @@ A `[[macos.host]]` runs macOS jobs in a tart VM on another Mac, one at a time. W
 | Clock | The guest clock is synced when it drifts over 30s (a sleeping Mac leaves it behind, and the runner's token then looks expired) |
 | Budget | Uses none of this host's memory or CPU. Waiting macOS jobs never hold back jobs here |
 | Outages | Probed every minute; a sleeping or unreachable Mac takes no jobs. runner-warden does not start the VM |
-| Tool cache | With `tool_cache_max` set, after each job (once the VM is idle) runner-warden measures `_tool` per tool version (`_tool/<tool>/<version>`). Over the budget, it removes the least recently used versions until the cache is at `tool_cache_target`, never one matching `tool_cache_pinned`. A version's last use is recorded outside the cache, from processes running out of it (sampled every 15s during a job) and from paths in the job's runner logs; a version never seen in use counts from when it was installed. The cache is measured again at most every 30 minutes while idle |
+| Tool cache | With `tool_cache_max` set, after each job (once the VM is idle) runner-warden measures `_tool` per tool version (`_tool/<tool>/<version>`). Over the budget, it removes the least recently used versions until the cache is at `tool_cache_target`, never one matching `tool_cache_pinned` or a repo's [`keep_tools`](#keeping-tools-on-a-mac). A version's last use is recorded outside the cache, from processes running out of it (sampled every 15s during a job) and from paths in the job's runner logs; a version never seen in use counts from when it was installed. The cache is measured again at most every 30 minutes while idle |
 | Free space | Before each job, the guest's data volume and the Mac's tart storage (`$TART_HOME`, default `~/.tart`) are checked against `min_guest_free` and `min_host_free`. If either is short, the guest's rebuildable caches are cleared and the tool cache trimmed to its target, then both are checked again. If space is still short the host is paused: it takes no jobs, `status` shows it `PAUSED (disk)` and names the filesystem, and it resumes once a check (every minute while paused) finds room. Guest and host free space are reported separately, since freeing space in the guest does not always give it back to the Mac |
 | Abandoned runners | Every 5 minutes, a runner dir with no runner-warden job, no running launchd job or process and older than 10 minutes (left by a failed cleanup or a restart) is removed |
 | Slot | Cleanup and trimming hold the Mac's slot: a job never starts while they run |
@@ -417,6 +417,25 @@ jobs:                                  # first match wins; workflow-file/job-nam
 | Base | The image must keep the runner, `setpriv` and uid 1001 from the base |
 
 ⚠️ The image follows the job the runner was started for. If GitHub hands that runner a different job (rare), it runs in the first job's image.
+
+### Keeping tools on a Mac
+
+A repo whose macOS jobs need a tool-cache entry that must not be trimmed (a custom SDK build that setup actions cannot download again) declares it in the same file:
+
+```yaml
+keep_tools:                # tool, or tool/version; globs allowed; at most 20
+  - flutter/isolink-*
+```
+
+| Rule | Detail |
+|---|---|
+| Names | Matched against the directories under the guest's tool cache, `_tool/<tool>/<version>`, as the installing action created them. `runner-warden status` lists them (TOOL column), as does `runner-warden mac cleanup --dry-run`. A bare tool name keeps every version |
+| When | Read at each macOS job's start (from the workflow's ref, cached 1 min) and recorded on that Mac. Removing `keep_tools`, or the file, drops the repo's pins at its next job |
+| Lapse | A repo's pins last 30 days after its last job on that Mac, so a retired repo stops holding SDKs |
+| Failure | A file that cannot be read or is invalid leaves the repo's earlier pins in place |
+| Status | Pinned versions show `kept by <owner/repo>` |
+
+`tool_cache_pinned` on a `[[macos.host]]` still works for tools no repo owns.
 
 ## Persistent containers
 

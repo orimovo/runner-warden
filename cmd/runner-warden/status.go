@@ -329,7 +329,9 @@ func renderMacDisks(out io.Writer, ds []core.HostDisk) {
 			fmt.Fprintln(w, "  TOOL\tSIZE\tLAST USED\t")
 			for _, t := range d.Tools {
 				note := ""
-				if t.Pinned {
+				if t.PinnedBy != "" {
+					note = "kept by " + t.PinnedBy
+				} else if t.Pinned {
 					note = "pinned"
 				}
 				fmt.Fprintf(w, "  %s\t%s\t%s\t%s\n", t.Name, size(t.Bytes), time.Since(t.LastUsed).Truncate(time.Minute).String()+" ago", note)

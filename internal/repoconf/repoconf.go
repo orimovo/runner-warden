@@ -5,6 +5,8 @@
 //	jobs:
 //	  - match: ci.yml/android*        # workflow-file/job-name, path.Match globs
 //	    image: ghcr.io/acme/android-ci:1
+//	keep_tools:                       # tool cache entries VM hosts never trim
+//	  - flutter/custom-*              # tool, or tool/version (path.Match)
 //
 // The first matching jobs entry wins, then image. The host decides which
 // images are acceptable (linux.allowed_images).
@@ -16,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -31,6 +34,24 @@ const maxSize = 64 << 10
 type File struct {
 	Image string     `yaml:"image"`
 	Jobs  []JobImage `yaml:"jobs"`
+	// KeepTools are tool-cache entries ("tool" or "tool/version" patterns)
+	// that a VM host keeps while this repo runs jobs there.
+	KeepTools []string `yaml:"keep_tools"`
+}
+
+// maxKeepTools caps keep_tools; a repo pins a few SDKs, not a cache.
+const maxKeepTools = 20
+
+// toolPattern is a keep_tools entry: shell-safe glob characters only.
+var toolPattern = regexp.MustCompile(`^[A-Za-z0-9_+*?\[\]][A-Za-z0-9._+*?\[\]-]*(/[A-Za-z0-9_+*?\[\]][A-Za-z0-9._+*?\[\]-]*)?$`)
+
+// ValidToolPattern reports whether p is a "tool" or "tool/version" pattern.
+func ValidToolPattern(p string) bool {
+	if !toolPattern.MatchString(p) {
+		return false
+	}
+	_, err := path.Match(p, "")
+	return err == nil
 }
 
 // JobImage picks an image for jobs matching "workflow-file/job-name".
@@ -54,6 +75,14 @@ func Parse(b []byte) (*File, error) {
 	}
 	if err := validImage(f.Image, true); err != nil {
 		return nil, err
+	}
+	if len(f.KeepTools) > maxKeepTools {
+		return nil, fmt.Errorf("runner-warden.yml: keep_tools: at most %d entries", maxKeepTools)
+	}
+	for i, p := range f.KeepTools {
+		if !ValidToolPattern(p) {
+			return nil, fmt.Errorf("runner-warden.yml: keep_tools[%d] %q: want tool or tool/version (globs allowed)", i, p)
+		}
 	}
 	for i, j := range f.Jobs {
 		if _, _, ok := split(j.Match); !ok {
