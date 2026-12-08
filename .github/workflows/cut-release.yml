@@ -1,0 +1,28 @@
+name: Cut release
+
+# Run it from the Actions tab, no inputs needed, to release the latest main: it picks the next version from what merged
+# since the last tag and tags main. The tag starts release.yml, which builds and publishes the release.
+on:
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Only show what would be released
+        type: boolean
+        default: false
+
+concurrency:
+  group: cut-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release:
+    uses: orimovo/mergify-config/.github/workflows/release.yml@main
+    with:
+      publish: false
+      dry-run: ${{ inputs.dry-run == true }}
+    secrets:
+      token: ${{ secrets.PR_UPDATE_TOKEN }}
