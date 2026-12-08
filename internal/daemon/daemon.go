@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -308,7 +309,14 @@ func (d *Daemon) Run(ctx context.Context) error {
 		return fmt.Errorf("restore: %w", err)
 	}
 
-	ctrl, err := hookapi.ListenControl(config.SocketPath(d.cfg.Instance), d.cfg.ControlGroup)
+	group := d.cfg.ControlGroup
+	if _, err := user.LookupGroup(group); group != "" && err != nil {
+		// The service can't create it (/etc is read-only to it); the
+		// installer, setup and the CLI's first run do, and fix the socket.
+		d.log.Warn("control group missing: only root can use the CLI until it exists", "group", group)
+		group = ""
+	}
+	ctrl, err := hookapi.ListenControl(config.SocketPath(d.cfg.Instance), group)
 	if err != nil {
 		return fmt.Errorf("control socket: %w", err)
 	}

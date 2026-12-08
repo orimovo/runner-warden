@@ -42,7 +42,7 @@ func main() {
 	root.PersistentFlags().BoolVar(&plainFlag, "plain", false, "no colour, no redrawn lines, no menus or questions")
 	root.PersistentFlags().BoolVar(&noColorFlag, "no-color", false, "no colour (also NO_COLOR=1)")
 	root.AddCommand(
-		versionCmd(), aboutCmd(), daemonCmd(), hookCmd(), statusCmd(), drainCmd(), killCmd(), cleanupCmd(), depsCmd(), macCmd(), logsCmd(), checkCmd(),
+		versionCmd(), aboutCmd(), daemonCmd(), hookCmd(), statusCmd(), drainCmd(), killCmd(), cleanupCmd(), depsCmd(), grantAccessCmd(), macCmd(), logsCmd(), checkCmd(),
 		proxyCmd(), setupCmd(), migrateCmd(), configCmd(), windowsCmd(), uninstallCmd(), updateCmd(), agentCmd(), hostCmd(), registryCmd(),
 	)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -135,7 +135,11 @@ func controlClient() (*hookapi.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return hookapi.NewClient(config.SocketPath(inst)), nil
+	sock := config.SocketPath(inst)
+	if err := ensureAccess(sock); err != nil {
+		return nil, err
+	}
+	return hookapi.NewClient(sock), nil
 }
 
 func hookCmd() *cobra.Command {

@@ -98,6 +98,11 @@ if [ "$ROOT" = 1 ] && [ "$GOOS" = linux ]; then
   done
   systemctl daemon-reload
   ok "systemd units installed"
+  # Run with sudo: let that person use the CLI without sudo from now on.
+  if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
+    "$BIN_DIR/runner-warden" grant-access --user "$SUDO_USER" >/dev/null 2>&1 &&
+      ok "$SUDO_USER may use runner-warden without sudo"
+  fi
   echo "  Next: runner-warden setup"
   exit 0
 fi
