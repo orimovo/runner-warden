@@ -309,7 +309,7 @@ var safeTool = regexp.MustCompile(`^[A-Za-z0-9_+][A-Za-z0-9._+-]*/[A-Za-z0-9_+][
 // pickEvictions chooses the versions to remove, oldest use first. tools is
 // most recently used first.
 func pickEvictions(tools []core.ToolVersion, total int64, p DiskPolicy, force bool) []core.ToolVersion {
-	if p.ToolCacheMax <= 0 || (total <= p.ToolCacheMax && !(force && total > p.ToolCacheTarget)) {
+	if p.ToolCacheMax <= 0 || (total <= p.ToolCacheMax && (!force || total <= p.ToolCacheTarget)) {
 		return nil
 	}
 	var out []core.ToolVersion
