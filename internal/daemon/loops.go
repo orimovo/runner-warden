@@ -602,6 +602,9 @@ type StatusReport struct {
 	// MacHostNames order.
 	MacHosts     map[string]bool `json:"mac_hosts,omitempty"`
 	MacHostNames []string        `json:"mac_host_names,omitempty"`
+	// MacDisks are each Mac's guest and host disks, tool cache and the tart
+	// VMs it does not use, as last checked.
+	MacDisks []core.HostDisk `json:"mac_disks,omitempty"`
 	// WindowsVMs lists every configured VM, up or not.
 	WindowsVMs []string `json:"windows_vms,omitempty"`
 	// Persistent are containers that outlive runners; their memory counts as
@@ -622,6 +625,7 @@ func (d *Daemon) handlers() hookapi.Handlers {
 			d.log.Info("drain changed", "draining", on)
 			return nil
 		},
+		MacCleanup: d.macCleanup,
 		Kill: func(ctx context.Context, name string) error {
 			d.mu.Lock()
 			rr := d.runners[name]
@@ -693,6 +697,9 @@ func (d *Daemon) status(ctx context.Context) StatusReport {
 		for _, h := range d.cfg.MacOS.Hosts {
 			rep.MacHostNames = append(rep.MacHostNames, h.Name)
 		}
+		if dr, ok := mh.(interface{ Disks() []core.HostDisk }); ok {
+			rep.MacDisks = dr.Disks()
+		}
 	}
 	if d.win != nil {
 		rep.VMsUp = d.win.VMsUp()
@@ -761,4 +768,23 @@ func cpuRate(cpuSeconds, secs float64) int64 {
 		return 0
 	}
 	return int64(cpuSeconds / secs * 1000)
+}
+
+// macCleaner is the macOS backend's on-request cleanup.
+type macCleaner interface {
+	CleanupNow(ctx context.Context, host string, dry bool, wait time.Duration) ([]core.HostCleanup, error)
+}
+
+// macCleanup runs `runner-warden mac cleanup`.
+func (d *Daemon) macCleanup(ctx context.Context, req hookapi.MacCleanupRequest) hookapi.MacCleanupResponse {
+	mc, ok := d.backends[core.MacOS].(macCleaner)
+	if !ok {
+		return hookapi.MacCleanupResponse{Error: "no [[macos.host]] is configured"}
+	}
+	d.log.Info("mac cleanup requested", "host", req.Host, "dry_run", req.DryRun)
+	hs, err := mc.CleanupNow(ctx, req.Host, req.DryRun, time.Duration(req.WaitSeconds)*time.Second)
+	if err != nil {
+		return hookapi.MacCleanupResponse{Error: err.Error()}
+	}
+	return hookapi.MacCleanupResponse{Hosts: hs}
 }

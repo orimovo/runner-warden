@@ -209,3 +209,11 @@ func RunHook(ctx context.Context, kind string, getenv func(string) string, stder
 		o.Sleep(ctx, o.Retry)
 	}
 }
+
+// MacCleanup runs the Macs' disk cleanup now (or, dry, says what it would
+// remove). It blocks until every host is done.
+func (c *Client) MacCleanup(ctx context.Context, req MacCleanupRequest) (MacCleanupResponse, error) {
+	var r MacCleanupResponse
+	err := c.do(ctx, http.MethodPost, PathMacCleanup, req, &r)
+	return r, err
+}

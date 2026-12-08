@@ -138,3 +138,54 @@ type Backend interface {
 	// List returns runners this instance owns (by metadata, never by name).
 	List(ctx context.Context) ([]Handle, error)
 }
+
+// ToolVersion is one installed version in a guest's shared tool cache.
+type ToolVersion struct {
+	Name     string    `json:"name"` // tool/version, e.g. flutter/3.24.0
+	Bytes    int64     `json:"bytes"`
+	LastUsed time.Time `json:"last_used"`
+	Pinned   bool      `json:"pinned,omitempty"`
+}
+
+// TartVM is a VM or cached image on a Mac that runner-warden does not use.
+// It is only reported: deleting one stays a decision for a person.
+type TartVM struct {
+	Name    string `json:"name"`
+	Source  string `json:"source"` // local, or OCI for a cached image
+	State   string `json:"state"`
+	Bytes   int64  `json:"bytes"` // allocated on disk; clones may share some of it
+	Comment string `json:"comment"`
+}
+
+// HostDisk is a VM host's disk as last checked: the guest's own disk and the
+// host filesystem holding the VM are separate, so each is reported.
+type HostDisk struct {
+	Host         string        `json:"host"`
+	CheckedAt    time.Time     `json:"checked_at"`
+	GuestFree    int64         `json:"guest_free"` // -1 unknown
+	GuestSize    int64         `json:"guest_size"`
+	MinGuestFree int64         `json:"min_guest_free"`
+	HostFree     int64         `json:"host_free"` // -1 unknown
+	HostSize     int64         `json:"host_size"`
+	MinHostFree  int64         `json:"min_host_free"`
+	Paused       string        `json:"paused,omitempty"` // why it takes no jobs
+	ToolCache    int64         `json:"tool_cache"`       // -1 not measured yet
+	ToolCacheMax int64         `json:"tool_cache_max"`   // 0 no budget
+	ToolTarget   int64         `json:"tool_cache_target"`
+	Tools        []ToolVersion `json:"tools,omitempty"`   // most recently used first
+	Evicted      []ToolVersion `json:"evicted,omitempty"` // removed by the last trim
+	Abandoned    int           `json:"abandoned_removed"` // runner dirs reclaimed since start
+	Unused       []TartVM      `json:"unused_vms,omitempty"`
+}
+
+// HostCleanup is the outcome of a cleanup run on request on one VM host.
+type HostCleanup struct {
+	Host          string        `json:"host"`
+	DryRun        bool          `json:"dry_run,omitempty"`
+	Error         string        `json:"error,omitempty"`
+	Before        HostDisk      `json:"before"`
+	After         HostDisk      `json:"after"`
+	CachesCleared bool          `json:"caches_cleared,omitempty"`
+	Tools         []ToolVersion `json:"tools,omitempty"`     // removed, or would be
+	Abandoned     []string      `json:"abandoned,omitempty"` // runner dirs removed, or would be
+}

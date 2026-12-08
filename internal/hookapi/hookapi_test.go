@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orimovo/runner-warden/internal/core"
 	"github.com/orimovo/runner-warden/internal/scheduler"
 )
 
@@ -57,6 +58,9 @@ func newRig(t *testing.T) *rig {
 		},
 		Status: func(context.Context) (any, error) { return scheduler.Status{Draining: true, Held: 3}, nil },
 		Drain:  func(on bool) error { r.drain = append(r.drain, on); return nil },
+		MacCleanup: func(_ context.Context, req MacCleanupRequest) MacCleanupResponse {
+			return MacCleanupResponse{Hosts: []core.HostCleanup{{Host: req.Host, DryRun: req.DryRun}}}
+		},
 		Kill: func(_ context.Context, n string) error {
 			if n == "ghost" {
 				return ErrNotFound
@@ -133,6 +137,12 @@ func TestControlEndpoints(t *testing.T) {
 	var se *StatusError
 	if err := c.Kill(ctx, "ghost"); !errors.As(err, &se) || se.Code != http.StatusNotFound {
 		t.Fatalf("%v", err)
+	}
+	if resp, err := c.MacCleanup(ctx, MacCleanupRequest{Host: "mac", DryRun: true}); err != nil || len(resp.Hosts) != 1 || resp.Hosts[0].Host != "mac" || !resp.Hosts[0].DryRun {
+		t.Fatalf("%+v %v", resp, err)
+	}
+	if _, err := NewClient(r.hookSock).MacCleanup(ctx, MacCleanupRequest{}); err == nil {
+		t.Fatal("mac cleanup must not be on the hook socket")
 	}
 }
 

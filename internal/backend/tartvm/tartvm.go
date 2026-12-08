@@ -4,6 +4,8 @@
 // launchd job in the guest user's GUI session, so it can use the login
 // keychain. The runner dir, and with it the work dir, is removed after the
 // job; caches elsewhere in the guest stay warm. One job runs at a time.
+// Between jobs the shared tool cache is kept in budget and free space in the
+// guest and on the Mac is checked (disk.go).
 package tartvm
 
 import (
@@ -44,6 +46,10 @@ type Config struct {
 	ReleaseAPI    string       // default the actions/runner latest-release API
 	Now           func() time.Time
 	Log           *slog.Logger
+
+	// Disk keeps the guest's tool cache in budget and checks free space;
+	// the zero value keeps every tool and checks nothing.
+	Disk DiskPolicy
 }
 
 // Host drives one Mac's VM. It is up once the guest answered and holds a
@@ -56,6 +62,19 @@ type Host struct {
 
 	verMu   sync.Mutex
 	version string
+
+	// maint is held by Start, Cleanup and idle maintenance, so a job never
+	// starts while runner dirs or the tool cache are being cleaned up.
+	maint sync.Mutex
+	busy  atomic.Bool // maintenance running: the slot is held
+
+	stateMu  sync.Mutex
+	active   map[string]bool // runners started or adopted and not cleaned up
+	disk     core.HostDisk
+	checked  time.Time // last periodic check
+	trimmed  time.Time // last tool-cache scan
+	vmsAt    time.Time // last tart list
+	reported map[string]bool
 }
 
 // New builds a Host; it starts down until Probe succeeds.
@@ -72,7 +91,11 @@ func New(cfg Config) *Host {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Host{cfg: cfg, log: cfg.Log, version: strings.TrimPrefix(cfg.RunnerVersion, "v")}
+	return &Host{cfg: cfg, log: cfg.Log, version: strings.TrimPrefix(cfg.RunnerVersion, "v"),
+		active: map[string]bool{}, reported: map[string]bool{},
+		disk: core.HostDisk{Host: cfg.Name, GuestFree: -1, HostFree: -1, ToolCache: -1,
+			MinGuestFree: cfg.Disk.MinGuestFree, MinHostFree: cfg.Disk.MinHostFree,
+			ToolCacheMax: cfg.Disk.ToolCacheMax, ToolTarget: cfg.Disk.ToolCacheTarget}}
 }
 
 // Name is the host's configured name.
@@ -143,6 +166,10 @@ func (h *Host) Probe(ctx context.Context) error {
 	defer h.prep.Unlock()
 	err := h.probe(ctx)
 	was := h.up.Swap(err == nil)
+	if err == nil && h.maint.TryLock() {
+		h.periodic(ctx)
+		h.maint.Unlock()
+	}
 	switch {
 	case err != nil && was:
 		h.log.Warn("mac host down", "host", h.cfg.Name, "error", err.Error())
@@ -253,6 +280,11 @@ func (h *Host) Start(ctx context.Context, spec core.RunnerSpec) (core.Handle, er
 	if !h.Up() {
 		return core.Handle{}, fmt.Errorf("mac host %s is down", h.cfg.Name)
 	}
+	h.maint.Lock()
+	defer h.maint.Unlock()
+	if err := h.admit(ctx); err != nil {
+		return core.Handle{}, err
+	}
 	esc := strings.ReplaceAll(runCmd, "$", `\$`) // the heredoc expands only $D
 	script := strings.Replace(pruneScript, "PRUNE_KB", strconv.Itoa(pruneBelowKB), 1) + `set -e
 D=` + h.dir(spec.Name) + `
@@ -279,9 +311,10 @@ PLIST
 launchctl bootstrap ` + h.domain() + ` "$D/job.plist"`
 	out, err := h.guest(ctx, script)
 	if err != nil {
-		_ = h.Cleanup(context.WithoutCancel(ctx), spec.Name)
+		_ = h.cleanup(context.WithoutCancel(ctx), spec.Name)
 		return core.Handle{}, err
 	}
+	h.setActive(spec.Name, true)
 	if strings.Contains(out, "pruned guest caches") {
 		h.log.Info("mac guest was low on disk", "host", h.cfg.Name, "detail", strings.TrimSpace(out))
 	}
@@ -300,7 +333,8 @@ a=0; launchctl print `+h.domain()+`/`+h.label(hd.RunnerName)+` 2>/dev/null | gre
 cpu=$(ps -A -o time= | awk -F: '{s=0; for(i=1;i<=NF;i++) s=s*60+$i; t+=s} END {printf "%d", t}')
 mem=$(ps -A -o rss= | awk '{t+=$1} END {printf "%d", t*1024}')
 log=$(du -sk "$D/_diag" 2>/dev/null | cut -f1)
-echo "alive=$a cpu=$cpu mem=$mem log=${log:-0}"`)
+echo "alive=$a cpu=$cpu mem=$mem log=${log:-0}"
+`+h.markUsed(`ps -A -o command=`))
 	if err != nil {
 		return u, err
 	}
@@ -331,12 +365,32 @@ func (h *Host) Stop(ctx context.Context, hd core.Handle, _ time.Duration) error 
 }
 
 // Cleanup implements core.Backend: stop the job and remove its runner dir.
+// It holds the host's slot meanwhile and, once the VM is idle, keeps the tool
+// cache in budget. A dir that cannot be removed is retried by the periodic
+// reconcile.
 func (h *Host) Cleanup(ctx context.Context, runner string) error {
 	if !h.valid(runner) {
 		return errBadRunner
 	}
-	_, err := h.guest(ctx, `launchctl bootout `+h.domain()+`/`+h.label(runner)+` 2>/dev/null
-rm -rf `+h.dir(runner))
+	h.maint.Lock()
+	defer h.maint.Unlock()
+	was := h.setActive(runner, false)
+	err := h.cleanup(ctx, runner)
+	if was && h.idle() {
+		h.busy.Store(true)
+		h.idleCleanup(ctx, false, true)
+		h.busy.Store(false)
+	}
+	return err
+}
+
+// cleanup records the tools the runner's logs name as used, stops its
+// launchd job and removes its dir. The caller holds maint.
+func (h *Host) cleanup(ctx context.Context, runner string) error {
+	_, err := h.guest(ctx, `D=`+h.dir(runner)+`
+`+h.markUsed(`grep -rhaF "$T/" "$D/_diag" "$D/_work/_temp"`)+`
+launchctl bootout `+h.domain()+`/`+h.label(runner)+` 2>/dev/null
+rm -rf "$D"`)
 	return err
 }
 
@@ -359,5 +413,11 @@ for d in *; do [ -d "$d" ] && echo "$d $(stat -f %B "$d")"; done; true`)
 	return hs, nil
 }
 
-// Adopt implements hostpool.Member; a launchd job needs no re-plumbing.
-func (h *Host) Adopt(context.Context, core.Handle) error { return nil }
+// Adopt implements hostpool.Member; a launchd job needs no re-plumbing, but
+// the runner counts as active so idle cleanup leaves the VM alone.
+func (h *Host) Adopt(_ context.Context, hd core.Handle) error {
+	if h.valid(hd.RunnerName) {
+		h.setActive(hd.RunnerName, true)
+	}
+	return nil
+}

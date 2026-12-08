@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orimovo/runner-warden/internal/core"
 	"github.com/orimovo/runner-warden/internal/daemon"
 	"github.com/orimovo/runner-warden/internal/scheduler"
 )
@@ -106,5 +107,49 @@ func TestRenderStatusShowsMachines(t *testing.T) {
 	}
 	if !strings.Contains(jobLine, " pc ") || !strings.Contains(wslLine, " pc-wsl ") {
 		t.Fatalf("job rows must name the machine their runner is on: %q %q", jobLine, wslLine)
+	}
+}
+
+func TestRenderStatusShowsMacDisks(t *testing.T) {
+	now := time.Now()
+	rep := daemon.StatusReport{
+		MacHosts:     map[string]bool{"mac": true},
+		MacHostNames: []string{"mac"},
+		MacDisks: []core.HostDisk{{
+			Host: "mac", CheckedAt: now, GuestFree: 3 << 30, GuestSize: 100 << 30, MinGuestFree: 10 << 30,
+			HostFree: 80 << 30, HostSize: 500 << 30, MinHostFree: 20 << 30,
+			Paused:    "guest disk runner-xcode has 3.0 GiB free, needs 10.0 GiB",
+			ToolCache: 8 << 30, ToolCacheMax: 10 << 30, ToolTarget: 8 << 30,
+			Tools: []core.ToolVersion{
+				{Name: "flutter/3.24.0-stable", Bytes: 4 << 30, LastUsed: now.Add(-time.Hour)},
+				{Name: "flutter/custom-3.47.6", Bytes: 4 << 30, LastUsed: now.Add(-48 * time.Hour), Pinned: true},
+			},
+			Evicted: []core.ToolVersion{{Name: "flutter/3.19.6-stable", Bytes: 4 << 30}},
+			Unused:  []core.TartVM{{Name: "runner-base", Source: "local", State: "stopped", Bytes: 7_500_000_000, Comment: "stopped and not configured here"}},
+		}},
+	}
+	var b bytes.Buffer
+	renderStatus(&b, rep)
+	out := b.String()
+	for _, want := range []string{"PAUSED (disk)", "guest disk 3GiB free of 100GiB (min 10GiB); host disk 80GiB free of 500GiB (min 20GiB)",
+		"PAUSED: guest disk", "budget 10GiB, trimmed to 8GiB", "pinned", "removed flutter/3.19.6-stable", "runner-base", "delete by hand"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in:\n%s", want, out)
+		}
+	}
+}
+
+func TestRenderCleanup(t *testing.T) {
+	var b bytes.Buffer
+	renderCleanup(&b, core.HostCleanup{Host: "mac", DryRun: true,
+		Before: core.HostDisk{CheckedAt: time.Now(), GuestFree: 3 << 30, HostFree: 80 << 30, ToolCache: 12 << 30},
+		After:  core.HostDisk{CheckedAt: time.Now(), GuestFree: 3 << 30, HostFree: 80 << 30, ToolCache: 12 << 30},
+		Tools:  []core.ToolVersion{{Name: "flutter/3.19.6-stable", Bytes: 4 << 30, LastUsed: time.Now()}}})
+	renderCleanup(&b, core.HostCleanup{Host: "mac2", Error: "a job is running on it"})
+	out := b.String()
+	for _, want := range []string{"guest disk free  3GiB -> 3GiB", "host disk free   80GiB -> 80GiB", "would remove tool flutter/3.19.6-stable", "would clear", "mac2:\n  not run: a job is running"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in:\n%s", want, out)
+		}
 	}
 }

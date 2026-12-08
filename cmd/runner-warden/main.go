@@ -37,7 +37,7 @@ func main() {
 	}
 	root.PersistentFlags().StringVar(&instanceFlag, "instance", "", "instance name (default: the only configured instance)")
 	root.AddCommand(
-		versionCmd(), daemonCmd(), hookCmd(), statusCmd(), drainCmd(), killCmd(), logsCmd(), checkCmd(),
+		versionCmd(), daemonCmd(), hookCmd(), statusCmd(), drainCmd(), killCmd(), macCmd(), logsCmd(), checkCmd(),
 		proxyCmd(), setupCmd(), migrateCmd(), configCmd(), windowsCmd(), uninstallCmd(), updateCmd(), agentCmd(), hostCmd(), registryCmd(),
 	)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

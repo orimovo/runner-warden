@@ -172,3 +172,29 @@ func TestTrimCachesOnHost(t *testing.T) {
 		t.Fatal("a member without caches is skipped")
 	}
 }
+
+type pausable struct {
+	*fakeBackend
+	accepting bool
+	disk      core.HostDisk
+}
+
+func (p *pausable) Accepting() bool     { return p.accepting }
+func (p *pausable) Disk() core.HostDisk { return p.disk }
+
+// A host that is up but paused (low disk, maintenance) takes no jobs, while
+// status still shows it reachable.
+func TestPausedHostIsNotUp(t *testing.T) {
+	h := &pausable{fakeBackend: &fakeBackend{name: "mac", up: true}, disk: core.HostDisk{Host: "mac", Paused: "guest disk full"}}
+	p := NewPool(nil, core.Caps{OS: core.MacOS}, []Member{h}, nil)
+	if p.IsUp("mac") || !p.HostsUp()["mac"] {
+		t.Fatal("paused host must refuse jobs but stay reachable")
+	}
+	h.accepting = true
+	if !p.IsUp("mac") {
+		t.Fatal("accepting host must be up")
+	}
+	if ds := p.Disks(); len(ds) != 1 || ds[0].Paused != "guest disk full" {
+		t.Fatalf("%+v", ds)
+	}
+}

@@ -95,10 +95,62 @@ func NewPool(local Local, caps core.Caps, hosts []Member, log *slog.Logger) *Poo
 	return p
 }
 
-// IsUp reports whether a host is reachable and prepared; it never blocks.
+// accepter is a member that can refuse new jobs while it is up: during
+// maintenance, or paused for low disk.
+type accepter interface{ Accepting() bool }
+
+// IsUp reports whether a host is reachable, prepared and taking jobs; it
+// never blocks.
 func (p *Pool) IsUp(name string) bool {
 	h := p.hosts[name]
-	return h != nil && h.Up()
+	if h == nil || !h.Up() {
+		return false
+	}
+	a, ok := h.(accepter)
+	return !ok || a.Accepting()
+}
+
+// cleaner is a member that can run its idle cleanup on request.
+type cleaner interface {
+	CleanupNow(ctx context.Context, dry bool, wait time.Duration) core.HostCleanup
+}
+
+// CleanupNow runs the cleanup on host, or on every host that supports it when
+// host is "". An unknown host is an error.
+func (p *Pool) CleanupNow(ctx context.Context, host string, dry bool, wait time.Duration) ([]core.HostCleanup, error) {
+	var out []core.HostCleanup
+	for _, n := range p.order {
+		if host != "" && n != host {
+			continue
+		}
+		c, ok := p.hosts[n].(cleaner)
+		if !ok {
+			if host != "" {
+				return nil, fmt.Errorf("host %q has no disk cleanup", host)
+			}
+			continue
+		}
+		out = append(out, c.CleanupNow(ctx, dry, wait))
+	}
+	if host != "" && len(out) == 0 {
+		return nil, fmt.Errorf("unknown host %q", host)
+	}
+	return out, nil
+}
+
+// diskReporter is a member that tracks its disk.
+type diskReporter interface{ Disk() core.HostDisk }
+
+// Disks reports each host's disk as last checked, in config order; hosts
+// that do not track one are left out.
+func (p *Pool) Disks() []core.HostDisk {
+	var out []core.HostDisk
+	for _, n := range p.order {
+		if d, ok := p.hosts[n].(diskReporter); ok {
+			out = append(out, d.Disk())
+		}
+	}
+	return out
 }
 
 // HostsUp maps every host to its state.

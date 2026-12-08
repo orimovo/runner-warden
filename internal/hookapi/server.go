@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/orimovo/runner-warden/internal/core"
 	"github.com/orimovo/runner-warden/internal/scheduler"
 )
 
@@ -27,6 +28,7 @@ const (
 	PathStatus       = "/v1/status"
 	PathDrain        = "/v1/drain"
 	PathKillFmt      = "/v1/runners/%s/kill"
+	PathMacCleanup   = "/v1/macos/cleanup"
 )
 
 // HookSocketName is the socket file inside a runner's hook directory.
@@ -46,6 +48,20 @@ type Handlers struct {
 	Status        func(ctx context.Context) (any, error)
 	Drain         func(on bool) error
 	Kill          func(ctx context.Context, runner string) error
+	MacCleanup    func(ctx context.Context, req MacCleanupRequest) MacCleanupResponse
+}
+
+// MacCleanupRequest is the body of POST /v1/macos/cleanup.
+type MacCleanupRequest struct {
+	Host        string `json:"host,omitempty"` // "" for every Mac
+	DryRun      bool   `json:"dry_run,omitempty"`
+	WaitSeconds int    `json:"wait_seconds,omitempty"` // how long to wait for a running job
+}
+
+// MacCleanupResponse is each Mac's outcome, or why none ran.
+type MacCleanupResponse struct {
+	Hosts []core.HostCleanup `json:"hosts,omitempty"`
+	Error string             `json:"error,omitempty"`
 }
 
 // DrainRequest is the body of POST /v1/drain.
@@ -82,6 +98,17 @@ func NewControlServer(h Handlers) *http.Server {
 			return
 		}
 		reply(w, req, h.Drain(req.Drain))
+	})
+	mux.HandleFunc("POST "+PathMacCleanup, func(w http.ResponseWriter, r *http.Request) {
+		var req MacCleanupRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		if h.MacCleanup == nil {
+			http.Error(w, "not implemented", http.StatusNotImplemented)
+			return
+		}
+		reply(w, h.MacCleanup(r.Context(), req), nil)
 	})
 	mux.HandleFunc("POST /v1/runners/{name}/kill", func(w http.ResponseWriter, r *http.Request) {
 		if h.Kill == nil {
