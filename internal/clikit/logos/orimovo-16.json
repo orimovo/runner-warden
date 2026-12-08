@@ -1,0 +1,23 @@
+{
+ "name": "orimovo",
+ "width": 16,
+ "height": 16,
+ "rows": [
+  "- - - - - 07b5fd 04befc 08c7fb 0cc4f0 - - - - - - -",
+  "- - - 1099fb 0da5fc 0bbaff 08c0ff 05c8ff 07c1f6 - - - 31f3c9 2fe8c2 - -",
+  "- - 1686fc 159cff 119fff 0da2fc - - - - - 30e9c1 35ffd6 35ffd6 2feac2 -",
+  "- 1c73f8 1c88ff 1687fc - - - - - - - 2fe9c1 33f9ce 35ffd6 30e8c0 -",
+  "- 206bfc 1e7afe - - - - - - - - - 31f3c9 30ecc3 - -",
+  "255cfa 266bff 1e69f9 - - - - - - - - - - - - -",
+  "305afa 2b64ff - - - - 20c5f4 42ddf9 1cc7ff 089cfb - - - - - -",
+  "3b59fb 335eff - - - - 29d2fe 7eece4 32d3f3 0aa2ff - - - - 07c3f9 0bc5f0",
+  "4458fb 3c5dff - - - - 0fb6ff 1ec9f7 0eb9fa 158eff - - - - 05c6ff 08c3f9",
+  "4d57fb 4960ff - - - - 138af9 0f95ff 1689ff 1d6ff9 - - - - 08c2ff 04bbfb",
+  "5656fb 555fff 4457fb - - - - - - - - - - 0c9ffb 0bbaff 07b0fb",
+  "- 5857fd 505cfe - - - - - - - - - - 119ffe 0da3fc -",
+  "- 5d55fd 615eff 4d58fd - - - - - - - - 1687fc 159dff 1095fb -",
+  "- - 5f55fd 605eff 505cff 4558fc - - - - 1f6bfb 1e7aff 1c88ff 1686fb - -",
+  "- - - 6056fd 5957fc 555fff 4960ff 3d5dff 335eff 2b64ff 266aff 206dfc 1c76fb - - -",
+  "- - - - - 5858fd 4e58fd 4459fb 3b5afb 315cfc 285efd - - - - -"
+ ]
+}

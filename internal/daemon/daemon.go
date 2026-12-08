@@ -31,6 +31,7 @@ var Version = "dev"
 
 // Daemon is one running instance.
 type Daemon struct {
+	diskGC func() DiskGC
 	cfg    *config.Config
 	log    *slog.Logger
 	store  *store.Store
@@ -140,6 +141,9 @@ type Options struct {
 	MakeBackends func(hostID string) (map[core.OS]core.Backend, WindowsPool, error)
 	// Loops are extra components run alongside the daemon (e.g. image GC).
 	Loops map[string]func(context.Context) error
+	// DiskGC returns this host's image GC once MakeBackends has built it;
+	// nil when Linux is off. `runner-warden cleanup` plans and runs it.
+	DiskGC func() DiskGC
 }
 
 // New opens state and prepares everything that does not touch GitHub yet.
@@ -180,6 +184,7 @@ func New(o Options) (*Daemon, error) {
 		hostID:    meta.HostID,
 		rest:      rest,
 		loops:     o.Loops,
+		diskGC:    o.DiskGC,
 		listeners: map[scheduler.LaneKey]*gh.Listener{},
 		capacity:  map[scheduler.LaneKey]int{},
 		runners:   map[string]*runnerRec{},

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	dockerclient "github.com/docker/docker/client"
 	"github.com/spf13/cobra"
 
 	"github.com/orimovo/runner-warden/internal/autocache"
@@ -18,8 +20,10 @@ import (
 	"github.com/orimovo/runner-warden/internal/backend/linuxhost"
 	"github.com/orimovo/runner-warden/internal/config"
 	"github.com/orimovo/runner-warden/internal/daemon"
+	"github.com/orimovo/runner-warden/internal/imagegc"
 	"github.com/orimovo/runner-warden/internal/naming"
 	"github.com/orimovo/runner-warden/internal/platform/linux"
+	"github.com/orimovo/runner-warden/internal/pulllock"
 )
 
 // agentCmd serves one request from a daemon that uses this machine as a
@@ -56,6 +60,9 @@ func runAgent(cmd *cobra.Command, req linuxhost.Request) linuxhost.Response {
 	}
 	if req.Op == linuxhost.OpCaches {
 		return agentCaches(req)
+	}
+	if req.Op == linuxhost.OpDiskGC {
+		return agentDiskGC(cmd.Context(), req)
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -137,5 +144,56 @@ func agentCaches(req linuxhost.Request) linuxhost.Response {
 		})
 	}
 	resp.Caches = us
+	return resp
+}
+
+// agentDiskGC plans or runs an image and build cache pass on this machine's
+// Docker, with the same rules as the daemon's own pass: nothing a container
+// uses, not the runner image, and never while a pull is in flight.
+func agentDiskGC(ctx context.Context, req linuxhost.Request) linuxhost.Response {
+	resp := linuxhost.Response{Version: version}
+	g := req.GC
+	if g == nil {
+		resp.Error = "diskgc: no options"
+		return resp
+	}
+	dc, err := dockerclient.NewClientWithOpts(dockerclient.FromEnv, dockerclient.WithAPIVersionNegotiation())
+	if err != nil {
+		resp.Error = err.Error()
+		return resp
+	}
+	defer func() { _ = dc.Close() }()
+	stateDir := filepath.Join(config.StateDir, req.Config.Instance)
+	gc, err := imagegc.New(imagegc.Config{
+		Docker:    dc,
+		Gates:     []imagegc.PullGate{pulllock.NewGate(pulllock.New(docker.PullLockPath(stateDir)))},
+		UnusedFor: g.UnusedFor,
+		Protect:   []string{req.Config.Image},
+	})
+	if err != nil {
+		resp.Error = err.Error()
+		return resp
+	}
+	out := &linuxhost.DiskGCResult{BuildCacheBytes: -1, Free: -1}
+	if g.DryRun {
+		p, err := gc.Plan(ctx)
+		if err != nil {
+			resp.Error = err.Error()
+			return resp
+		}
+		out.Images, out.ImageBytes, out.BuildCacheBytes = p.Images, p.ImageBytes, p.BuildCacheBytes
+	} else {
+		r, err := gc.RunWith(ctx, imagegc.RunOptions{Images: g.Images, BuildCache: g.BuildCache})
+		if err != nil {
+			resp.Error = err.Error()
+			return resp
+		}
+		out.Images, out.ImageBytes = len(r.Removed), r.ImageBytes
+		if r.AbortedPulls || r.DrainTimedOut {
+			out.Note = "a pull was in flight, so the pass stopped early"
+		}
+	}
+	out.Free, out.Size = gc.DiskFree(ctx)
+	resp.GC = out
 	return resp
 }

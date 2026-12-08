@@ -28,9 +28,13 @@ Autoscaling manager for **self-hosted GitHub Actions runners on your own machine
 curl -fsSL https://raw.githubusercontent.com/orimovo/runner-warden/main/packaging/install.sh | sh
 ```
 
+No sudo: as your own user the installer puts the CLI in `~/.local/bin` (and offers to add it to your `PATH`). Run as root, it installs to `/usr/local/bin` as before.
+
 ```bash
-sudo runner-warden setup --prefix my-ci --org my-org --repo me/tool
+runner-warden setup --prefix my-ci --org my-org --repo me/tool
 ```
+
+`setup` is the one command that needs admin rights: it lists the steps that need them and runs itself under `sudo`. It also adds you to the `runner-warden` group, which owns the service's control socket, so every other command (`status`, `drain`, `cleanup`, `update`) works without sudo once you log in again.
 
 Setup asks which image Linux jobs run in: GitHub's runner image (the default), an image of yours, a Debian or Ubuntu image that runner-warden adds the runner to, or a Dockerfile (an example is provided). Private images work after `sudo runner-warden registry login <registry>`. See [the runner image](docs/configuration.md#the-runner-image).
 
@@ -38,7 +42,7 @@ Then change workflows to `runs-on: my-ci-linux` (setup opens a PR per repo for y
 
 More machines: run `sudo runner-warden host add` once per machine. It asks what kind of machine it is and how to reach it, shows the one step to run there (trusting this instance's SSH key), checks it, offers to fix what's missing (Docker Engine in WSL, a WSL keep-alive task) and restarts the service.
 
-`runner-warden` is a single binary in `/usr/local/bin`: `runner-warden --help` lists every command, and `sudo runner-warden update` keeps it current. `setup` also enables `runner-warden-update.timer`, which runs `update` daily around 04:00–06:00 (`setup --auto-update=false` turns it off).
+`runner-warden` is a single binary. With no arguments on a terminal it opens a menu; `runner-warden --help` lists every command. `runner-warden update` keeps it current without sudo: the service downloads, verifies and installs the release itself, and a CLI in `~/.local/bin` updates its own copy. `setup` also enables `runner-warden-update.timer`, which runs `update` daily around 04:00–06:00 (`setup --auto-update=false` turns it off).
 
 Needs: Linux with systemd and cgroup v2, Docker 25+, `gh` logged in as a user with `repo` (+ `admin:org` for orgs, `workflow` for the label sweep).
 
@@ -46,7 +50,11 @@ Needs: Linux with systemd and cgroup v2, Docker 25+, `gh` logged in as a user wi
 
 | Command | Does |
 |---|---|
-| `setup` | Install or update an instance (idempotent; `--dry-run` shows the plan) |
+| *(no command)* | On a terminal, a menu of the commands below |
+| `setup` | Install or update an instance (idempotent; `--dry-run` shows the plan); asks for sudo itself |
+| `cleanup [host]` | Free disk on every host: Docker images and build cache here and on linked Linux hosts, a Mac's guest caches and tool cache, and Tart VMs and images you name. Pick in a checklist; VMs and images need their name typed. `--dry-run`, `--json`, or `--yes` with `--include`/`--delete` for scripts |
+| `update [--check]` | Install the latest release, with a progress bar; no sudo needed |
+| `about`, `version` | Version, build, where the CLI and service are; `version --short` (or piped) prints one line |
 | `status [--once\|--json]` | Live view of lanes, held/running jobs, memory and runners (`--once` / `--json` for a snapshot) |
 | `check` | Health check of service, slice, Docker, disk, daemon |
 | `logs [-f] [runner\|run-id]` | Service logs, filtered |

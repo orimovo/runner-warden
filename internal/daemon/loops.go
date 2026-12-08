@@ -582,6 +582,7 @@ type RunnerStatus struct {
 // StatusReport is what `runner-warden status` shows.
 type StatusReport struct {
 	Instance  string           `json:"instance"`
+	Version   string           `json:"version,omitempty"` // the service's runner-warden release
 	Prefix    string           `json:"prefix"`
 	HostID    string           `json:"host_id"`
 	Hostname  string           `json:"hostname,omitempty"` // this machine, where Linux runners run
@@ -626,6 +627,8 @@ func (d *Daemon) handlers() hookapi.Handlers {
 			return nil
 		},
 		MacCleanup: d.macCleanup,
+		Update:     d.selfUpdate,
+		Cleanup:    d.cleanup,
 		Kill: func(ctx context.Context, name string) error {
 			d.mu.Lock()
 			rr := d.runners[name]
@@ -647,7 +650,7 @@ func (s *RunnerStatus) setUsage(u core.Usage) {
 }
 
 func (d *Daemon) status(ctx context.Context) StatusReport {
-	rep := StatusReport{Instance: d.cfg.Instance, Prefix: d.cfg.Prefix, HostID: d.hostID, Scheduler: d.sched.Snapshot()}
+	rep := StatusReport{Instance: d.cfg.Instance, Version: Version, Prefix: d.cfg.Prefix, HostID: d.hostID, Scheduler: d.sched.Snapshot()}
 	rep.Hostname, _ = os.Hostname()
 	d.mu.Lock()
 	rs := make([]runnerRec, 0, len(d.runners))

@@ -201,3 +201,42 @@ type HostCleanup struct {
 	Tools         []ToolVersion `json:"tools,omitempty"`     // removed, or would be
 	Abandoned     []string      `json:"abandoned,omitempty"` // runner dirs removed, or would be
 }
+
+// Cleanup item classes: how `runner-warden cleanup` treats an item.
+const (
+	// CleanAuto is rebuildable and also removed by the automatic passes;
+	// ticked by default.
+	CleanAuto = "auto"
+	// CleanReview may hold something a person still wants (a volume, a kept
+	// work folder); unticked by default.
+	CleanReview = "review"
+	// CleanConfirm cannot be undone and runner-warden can't tell whether it
+	// is still needed (a Tart VM or image): removed only after the person
+	// types its name, never by an automatic pass.
+	CleanConfirm = "confirm"
+)
+
+// CleanupItem is one thing `runner-warden cleanup` can remove on a host.
+type CleanupItem struct {
+	ID    string `json:"id"` // unique on its host: images, build-cache, volumes, caches, vm:<name>
+	Label string `json:"label"`
+	Bytes int64  `json:"bytes"` // -1 when it can't be sized beforehand
+	Class string `json:"class"`
+	Name  string `json:"name,omitempty"` // CleanConfirm: what the person types
+}
+
+// CleanupHost is one host's cleanup: what could go (a plan) or what went
+// (a run).
+type CleanupHost struct {
+	Host   string        `json:"host"`
+	Kind   string        `json:"kind"` // linux, linux-host, mac, windows
+	Free   int64         `json:"free"` // bytes free where the items live; -1 unknown
+	Size   int64         `json:"size"`
+	Note   string        `json:"note,omitempty"`
+	Items  []CleanupItem `json:"items,omitempty"`
+	Freed  int64         `json:"freed,omitempty"` // a run: bytes reclaimed, as far as known
+	Done   []string      `json:"done,omitempty"`  // a run: item IDs carried out
+	Kept   []string      `json:"kept,omitempty"`  // a run: what was left, and why
+	Error  string        `json:"error,omitempty"`
+	DryRun bool          `json:"dry_run,omitempty"`
+}

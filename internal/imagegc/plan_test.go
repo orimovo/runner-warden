@@ -1,0 +1,68 @@
+package imagegc
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/docker/docker/api/types"
+	"github.com/docker/docker/api/types/build"
+	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/image"
+)
+
+// sizedDocker also answers DiskUsage for the build cache.
+type sizedDocker struct {
+	*fakeDocker
+	cache []*build.CacheRecord
+}
+
+func (s *sizedDocker) DiskUsage(context.Context, types.DiskUsageOptions) (types.DiskUsage, error) {
+	return types.DiskUsage{BuildCache: s.cache}, nil
+}
+
+func TestPlanRemovesNothing(t *testing.T) {
+	old := now.Add(-48 * time.Hour)
+	recent := now.Add(-time.Hour)
+	d := &fakeDocker{
+		conts:   []container.Summary{{ImageID: "sha-used"}},
+		imgs:    []image.Summary{{ID: "sha-used", RepoTags: []string{"used:1"}, Size: 7}, {ID: "sha-old", RepoTags: []string{"old:1"}, Size: 100}, {ID: "sha-old2", RepoTags: []string{"old:2"}, Size: 50}},
+		tagTime: map[string]time.Time{"sha-used": old, "sha-old": old, "sha-old2": old},
+	}
+	s := &sizedDocker{fakeDocker: d, cache: []*build.CacheRecord{
+		{Size: 10, LastUsedAt: &old}, {Size: 20, LastUsedAt: &recent}, {Size: 40, InUse: true, LastUsedAt: &old}, {Size: 80, CreatedAt: old},
+	}}
+	c := newGC(t, s, nil, nil)
+	p, err := c.Plan(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Images != 2 || p.ImageBytes != 150 || p.BuildCacheBytes != 90 || p.VolumesEnabled {
+		t.Fatalf("%+v", p)
+	}
+	if len(d.removed) != 0 || d.cachePrune != 0 {
+		t.Fatal("a plan must remove nothing")
+	}
+	// Without DiskUsage the build cache size is unknown.
+	if p, _ := newGC(t, d, nil, nil).Plan(context.Background()); p.BuildCacheBytes != -1 {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestRunWithPicksParts(t *testing.T) {
+	old := now.Add(-48 * time.Hour)
+	d := &fakeDocker{imgs: []image.Summary{{ID: "sha-old", RepoTags: []string{"old:1"}, Size: 100}}, tagTime: map[string]time.Time{"sha-old": old}}
+	c := newGC(t, d, []PullGate{&fakeGate{}}, nil)
+	if _, err := c.RunWith(context.Background(), RunOptions{BuildCache: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.removed) != 0 || d.cachePrune != 1 {
+		t.Fatalf("build cache only: removed %v, prunes %d", d.removed, d.cachePrune)
+	}
+	if _, err := c.RunWith(context.Background(), RunOptions{Images: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.removed) != 1 || d.cachePrune != 1 {
+		t.Fatalf("images only: removed %v, prunes %d", d.removed, d.cachePrune)
+	}
+}

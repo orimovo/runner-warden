@@ -10,15 +10,19 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/docker/go-units"
 	"github.com/spf13/cobra"
 
 	"github.com/orimovo/runner-warden/internal/assets"
+	"github.com/orimovo/runner-warden/internal/clikit"
 	"github.com/orimovo/runner-warden/internal/config"
 	"github.com/orimovo/runner-warden/internal/core"
 	"github.com/orimovo/runner-warden/internal/daemon"
@@ -83,6 +87,9 @@ func setupCmd() *cobra.Command {
 func runSetup(cmd *cobra.Command, o setupOpts) error {
 	ctx := cmd.Context()
 	out := cmd.OutOrStdout()
+	if os.Geteuid() != 0 && runtime.GOOS == "linux" {
+		return setupWithSudo(out, o.yes || o.dryRun)
+	}
 	in := bufio.NewReader(cmd.InOrStdin())
 	interactive := isTTY(os.Stdin) && !o.yes
 
@@ -202,11 +209,11 @@ func runSetup(cmd *cobra.Command, o setupOpts) error {
 		return fmt.Errorf("token check: %w", err)
 	}
 	if missing := missingScopes(scopes, needs); len(missing) > 0 {
-		fmt.Fprintf(out, "❌ token is missing scopes: %s\n   run as your user: gh auth refresh -h github.com -s %s\n   then re-run setup\n",
+		fmt.Fprintf(out, "✗ token is missing scopes: %s\n   run as your user: gh auth refresh -h github.com -s %s\n   then re-run setup\n",
 			strings.Join(missing, ", "), strings.Join(missing, ","))
 		return exitCode(2)
 	}
-	fmt.Fprintf(out, "✅ token scopes: %s\n", strings.Join(scopes, ", "))
+	fmt.Fprintf(out, "✓ token scopes: %s\n", strings.Join(scopes, ", "))
 	if err := checkImageAccess(ctx, out, in, cfg, token, &img, interactive, o.ghcrLogin); err != nil {
 		return err
 	}
@@ -273,23 +280,31 @@ func runSetup(cmd *cobra.Command, o setupOpts) error {
 	if err := img.apply(out, cfg, token); err != nil {
 		return err
 	}
+	if cfg.ControlGroup == "" {
+		cfg.ControlGroup = defaultControlGroup
+	}
+	if u, err := ensureControlGroup(ctx, cfg.ControlGroup); err != nil {
+		fmt.Fprintf(out, "! control group %s: %v (only root can use the CLI until this is fixed)\n", cfg.ControlGroup, err)
+	} else if u != "" {
+		fmt.Fprintf(out, "✓ %s may use runner-warden without sudo (group %s; log in again for it to apply)\n", u, cfg.ControlGroup)
+	}
 	cfgBefore, _ := os.ReadFile(config.Path(cfg.Instance))
 	if err := cfg.Save(config.Path(cfg.Instance)); err != nil {
 		return err
 	}
 	cfgAfter, _ := os.ReadFile(config.Path(cfg.Instance))
 	cfgChanged := !bytes.Equal(cfgBefore, cfgAfter)
-	fmt.Fprintf(out, "✅ config %s\n", config.Path(cfg.Instance))
+	fmt.Fprintf(out, "✓ config %s\n", config.Path(cfg.Instance))
 	if err := linux.EnsureSlice(naming.Slice(cfg.Instance), int64(cfg.Limits.MemoryBudget), int64(cfg.Limits.SwapMax)); err != nil {
 		return fmt.Errorf("slice: %w", err)
 	}
-	fmt.Fprintf(out, "✅ job slice %s (MemoryMax %s)\n", naming.Slice(cfg.Instance), units.BytesSize(float64(cfg.Limits.MemoryBudget)))
+	fmt.Fprintf(out, "✓ job slice %s (MemoryMax %s)\n", naming.Slice(cfg.Instance), units.BytesSize(float64(cfg.Limits.MemoryBudget)))
 	if err := installService(ctx, cfg.Instance, cfgChanged, o.autoUpdate); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "✅ service runner-warden@%s enabled\n", cfg.Instance)
+	fmt.Fprintf(out, "✓ service runner-warden@%s enabled\n", cfg.Instance)
 	if o.autoUpdate {
-		fmt.Fprintf(out, "✅ daily self-update on (%s; --auto-update=false turns it off)\n", assets.UpdateTimer)
+		fmt.Fprintf(out, "✓ daily self-update on (%s; --auto-update=false turns it off)\n", assets.UpdateTimer)
 	}
 	wait := 2 * time.Minute
 	if cfg.Linux.Enabled && len(cfg.Linux.BuiltImages()) > 0 && cfg.Linux.RunnerImage() != cfg.Linux.Image {
@@ -300,7 +315,7 @@ func runSetup(cmd *cobra.Command, o setupOpts) error {
 	if err := waitDaemon(ctx, cfg, wait); err != nil {
 		return fmt.Errorf("service did not come up: %w (journalctl -u runner-warden@%s)", err, cfg.Instance)
 	}
-	fmt.Fprintln(out, "✅ daemon up, scale sets live")
+	fmt.Fprintln(out, "✓ daemon up, scale sets live")
 
 	if o.sweep != "none" {
 		step(out, "Label sweep")
@@ -312,13 +327,13 @@ func runSetup(cmd *cobra.Command, o setupOpts) error {
 		for _, r := range res.Repos {
 			switch {
 			case r.Error != "":
-				fmt.Fprintf(out, "❌ %s/%s: %s\n", r.Owner, r.Repo, r.Error)
+				fmt.Fprintf(out, "✗ %s/%s: %s\n", r.Owner, r.Repo, r.Error)
 			case r.PRURL != "":
-				fmt.Fprintf(out, "✅ %s/%s: %s\n", r.Owner, r.Repo, r.PRURL)
+				fmt.Fprintf(out, "✓ %s/%s: %s\n", r.Owner, r.Repo, r.PRURL)
 			case r.Diff != "":
 				fmt.Fprintf(out, "--- %s/%s\n%s\n", r.Owner, r.Repo, r.Diff)
 			case r.Changed:
-				fmt.Fprintf(out, "✅ %s/%s: pushed %s\n", r.Owner, r.Repo, r.Commit)
+				fmt.Fprintf(out, "✓ %s/%s: pushed %s\n", r.Owner, r.Repo, r.Commit)
 			}
 		}
 		for _, v := range res.Vars {
@@ -532,6 +547,59 @@ func serviceCommands(inst string, changed, autoUpdate bool) [][]string {
 }
 
 const systemdDir = "/etc/systemd/system"
+
+// defaultControlGroup owns the control socket, so its members run status,
+// drain, cleanup and update without sudo.
+const defaultControlGroup = "runner-warden"
+
+// setupWithSudo is setup run without root: it says what needs admin rights
+// and why, then runs itself again under sudo with the same arguments.
+func setupWithSudo(out io.Writer, yes bool) error {
+	fmt.Fprintln(out, "  setup needs admin rights for these steps:")
+	for _, s := range []string{
+		"write the config and token under " + config.EtcDir,
+		"install and start the runner-warden@ systemd service and its job slice",
+		"create the " + defaultControlGroup + " group and add you to it, so other commands need no sudo",
+	} {
+		fmt.Fprintf(out, "    %s %s\n", ui.Mark("item"), s)
+	}
+	if ui.Interactive && !yes {
+		ok, err := clikit.Confirm(ui, "Run setup with sudo?", true)
+		if err != nil || !ok {
+			return err
+		}
+	}
+	sudo, err := exec.LookPath("sudo")
+	if err != nil {
+		return errors.New("setup needs root and sudo is not installed: run it as root")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return syscall.Exec(sudo, append([]string{"sudo", "--", exe}, os.Args[1:]...), os.Environ()) //nolint:gosec // re-runs this binary with the person's own arguments
+}
+
+// ensureControlGroup creates the group if needed and adds the person who ran
+// sudo to it. It returns that person's name when it added them.
+func ensureControlGroup(ctx context.Context, group string) (string, error) {
+	if _, err := user.LookupGroup(group); err != nil {
+		if out, err := exec.CommandContext(ctx, "groupadd", "--system", group).CombinedOutput(); err != nil {
+			return "", fmt.Errorf("groupadd: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+	}
+	u := os.Getenv("SUDO_USER")
+	if u == "" || u == "root" {
+		return "", nil
+	}
+	if _, err := user.Lookup(u); err != nil {
+		return "", nil
+	}
+	if out, err := exec.CommandContext(ctx, "usermod", "-aG", group, u).CombinedOutput(); err != nil { //nolint:gosec // SUDO_USER is a real account (looked up above); usermod takes it as one argument
+		return "", fmt.Errorf("usermod: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return u, nil
+}
 
 func waitDaemon(ctx context.Context, cfg *config.Config, timeout time.Duration) error {
 	instanceFlag = cfg.Instance

@@ -23,7 +23,27 @@ const (
 	OpList    = "list"
 	OpAdopt   = "adopt"
 	OpCaches  = "caches" // measure the automatic caches, trim them to CacheMax
+	OpDiskGC  = "diskgc" // plan or run an image and build cache pass on the host's Docker
 )
+
+// DiskGC is an OpDiskGC request: a dry run plans; a run removes the picked
+// parts. Images in use by any container, and the runner image, are kept.
+type DiskGC struct {
+	DryRun     bool          `json:"dry_run,omitempty"`
+	Images     bool          `json:"images,omitempty"`
+	BuildCache bool          `json:"build_cache,omitempty"`
+	UnusedFor  time.Duration `json:"unused_for"`
+}
+
+// DiskGCResult is the host's answer to OpDiskGC.
+type DiskGCResult struct {
+	Images          int    `json:"images"`
+	ImageBytes      int64  `json:"image_bytes"`
+	BuildCacheBytes int64  `json:"build_cache_bytes"` // -1 unknown
+	Free            int64  `json:"free"`              // the Docker disk, -1 unknown
+	Size            int64  `json:"size"`
+	Note            string `json:"note,omitempty"`
+}
 
 // AgentConfig is the part of the daemon's Linux configuration a remote host
 // runs with. Paths that are the host's own (state, sockets, binary) are not
@@ -54,6 +74,8 @@ type Request struct {
 	// OpCaches: the budget and the scopes in use on the host.
 	CacheMax   int64    `json:"cache_max,omitempty"`
 	CacheInUse []string `json:"cache_in_use,omitempty"`
+	// OpDiskGC.
+	GC *DiskGC `json:"gc,omitempty"`
 }
 
 // Response is the agent's answer, written as JSON on stdout.
@@ -65,5 +87,6 @@ type Response struct {
 	Usage   core.Usage        `json:"usage,omitzero"`
 	Caches  []autocache.Usage `json:"caches,omitempty"` // kept, most recent first
 	Removed []autocache.Usage `json:"removed,omitempty"`
+	GC      *DiskGCResult     `json:"gc,omitempty"`
 	Error   string            `json:"error,omitempty"`
 }

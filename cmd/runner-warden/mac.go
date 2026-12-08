@@ -12,7 +12,7 @@ import (
 )
 
 func macCmd() *cobra.Command {
-	c := &cobra.Command{Use: "mac", Short: "macOS hosts: disk cleanup"}
+	c := &cobra.Command{Use: "mac", Short: "macOS hosts: disk cleanup (runner-warden cleanup covers every host)"}
 	var dry bool
 	var wait time.Duration
 	cl := &cobra.Command{

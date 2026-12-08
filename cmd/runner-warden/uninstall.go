@@ -41,32 +41,32 @@ func uninstallCmd() *cobra.Command {
 			out := cmd.OutOrStdout()
 			unit := "runner-warden@" + cfg.Instance
 			_ = exec.CommandContext(ctx, "systemctl", "disable", "--now", unit).Run()
-			fmt.Fprintf(out, "✅ stopped %s\n", unit)
+			fmt.Fprintf(out, "✓ stopped %s\n", unit)
 			if lastInstance(cfg.Instance) {
 				_ = exec.CommandContext(ctx, "systemctl", "disable", "--now", assets.UpdateTimer).Run()
-				fmt.Fprintf(out, "✅ disabled %s (no instances left)\n", assets.UpdateTimer)
+				fmt.Fprintf(out, "✓ disabled %s (no instances left)\n", assets.UpdateTimer)
 			}
 
 			if token, err := gh.Token(cfg.GitHub.TokenFile); err == nil {
 				deleteScaleSets(ctx, cfg, token, out)
 			} else {
-				fmt.Fprintf(out, "⚠️  no token, scale sets left on GitHub: %v\n", err)
+				fmt.Fprintf(out, "! no token, scale sets left on GitHub: %v\n", err)
 			}
 			if err := removeOwned(ctx, cfg, out); err != nil {
-				fmt.Fprintf(out, "⚠️  docker cleanup: %v\n", err)
+				fmt.Fprintf(out, "! docker cleanup: %v\n", err)
 			}
 			slice := naming.Slice(cfg.Instance)
 			_ = exec.CommandContext(ctx, "systemctl", "stop", slice).Run()
 			_ = os.Remove(filepath.Join("/etc/systemd/system", slice))
 			_ = exec.CommandContext(ctx, "systemctl", "daemon-reload").Run()
-			fmt.Fprintf(out, "✅ removed %s\n", slice)
+			fmt.Fprintf(out, "✓ removed %s\n", slice)
 			if purge {
 				for _, p := range []string{filepath.Dir(config.Path(cfg.Instance)), cfg.StateDir, cfg.CacheDir, filepath.Join(config.RunDir, cfg.Instance)} {
 					if err := os.RemoveAll(p); err != nil {
-						fmt.Fprintf(out, "⚠️  remove %s: %v\n", p, err)
+						fmt.Fprintf(out, "! remove %s: %v\n", p, err)
 					}
 				}
-				fmt.Fprintln(out, "✅ purged config, token and state")
+				fmt.Fprintln(out, "✓ purged config, token and state")
 			}
 			return nil
 		},
@@ -99,14 +99,14 @@ func deleteScaleSets(ctx context.Context, cfg *config.Config, token string, out 
 				key := core.ScaleSetKey{Target: t.Core(), OS: os}
 				name := naming.LaneName(cfg.Prefix, os, n)
 				if _, err := sets.Ensure(ctx, key, name, naming.LaneLabels(cfg.Prefix, os), key.Target.RunnerGroup); err != nil {
-					fmt.Fprintf(out, "⚠️  %s %s: %v\n", key.Target, name, err)
+					fmt.Fprintf(out, "! %s %s: %v\n", key.Target, name, err)
 					continue
 				}
 				if err := sets.Delete(ctx, key); err != nil {
-					fmt.Fprintf(out, "⚠️  delete %s %s: %v\n", key.Target, name, err)
+					fmt.Fprintf(out, "! delete %s %s: %v\n", key.Target, name, err)
 					continue
 				}
-				fmt.Fprintf(out, "✅ deleted scale set %s on %s\n", name, key.Target)
+				fmt.Fprintf(out, "✓ deleted scale set %s on %s\n", name, key.Target)
 			}
 		}
 	}
@@ -125,7 +125,7 @@ func removeOwned(ctx context.Context, cfg *config.Config, out interface{ Write([
 	}
 	for _, c := range cs {
 		if err := dc.ContainerRemove(ctx, c.ID, container.RemoveOptions{Force: true, RemoveVolumes: true}); err == nil {
-			fmt.Fprintf(out, "✅ removed container %s\n", c.Names)
+			fmt.Fprintf(out, "✓ removed container %s\n", c.Names)
 		}
 	}
 	ns, _ := dc.NetworkList(ctx, network.ListOptions{Filters: f})

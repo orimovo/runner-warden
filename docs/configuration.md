@@ -208,8 +208,8 @@ A `[[macos.host]]` runs macOS jobs in a tart VM on another Mac, one at a time. W
 | Abandoned runners | Every 5 minutes, a runner dir with no runner-warden job, no running launchd job or process and older than 10 minutes (left by a failed cleanup or a restart) is removed |
 | Slot | Cleanup and trimming hold the Mac's slot: a job never starts while they run |
 | Watching | `runner-warden status` shows each Mac's guest and host free space, its tool cache against the budget and the unused VMs. `runner-warden logs -f --grep 'mac '` follows each pre-job disk check, trims, cache clears, pauses and abandoned dirs as they happen |
-| On request | `runner-warden mac cleanup [host]` runs the cleanup now: holds the slot, removes abandoned runner dirs, clears the guest's rebuildable caches, trims the tool cache to `tool_cache_target` (pinned tools stay) and prints guest and host free space before and after. `--dry-run` only shows what it would remove; `--wait 30m` waits for a running job instead of refusing |
-| Other VMs | Stopped tart VMs other than `vm`, and cached images, are listed in `status` with their allocated size (clones can share some of it). runner-warden never deletes a VM or image: `tart delete` them yourself once you know you no longer need them as templates |
+| On request | `runner-warden cleanup [host]` lists what can go on every host (this one, linked Linux hosts, Macs, Windows) and lets you pick; on a Mac it is the cleanup below, run now. `runner-warden mac cleanup [host]`, kept for scripts, runs the Mac part: holds the slot, removes abandoned runner dirs, clears the guest's rebuildable caches, trims the tool cache to `tool_cache_target` (pinned tools stay) and prints guest and host free space before and after. `--dry-run` only shows what it would remove; `--wait 30m` waits for a running job instead of refusing |
+| Other VMs | Stopped tart VMs other than `vm`, and cached images, are listed in `status` with their allocated size (clones can share some of it). runner-warden never deletes one on its own, since it can't tell whether a VM is still a template. `runner-warden cleanup` lists each one unticked; tick it and type its name to delete it (without a terminal: `--delete <name>`). It is checked again just before: only a VM still stopped and unused here is deleted |
 
 ## Sizing jobs
 
@@ -231,6 +231,8 @@ The slice's `MemoryMax` is the backstop: a job that exceeds its estimate is OOM-
 ## Disk reclaim
 
 One pass reclaims Docker disk on this host, when the Docker disk reaches `image_gc.high_watermark_percent` or every `image_gc.interval`. It is safe while jobs run: nothing a container uses (running or stopped) is ever removed, and no removal is forced.
+
+`runner-warden cleanup` runs the same pass on request and shows what it would remove first. It also runs it on each `[[linux.host]]`, by the same rules (`image_gc.unused_for`, the runner image kept), which the automatic pass does not cover. Volumes are offered only when `volume_gc` is on, and start unticked.
 
 | Reclaimed | Only when | Setting |
 |---|---|---|

@@ -22,8 +22,13 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/orimovo/runner-warden/internal/assets"
+	"github.com/orimovo/runner-warden/internal/clikit"
 	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/daemon"
+	"github.com/orimovo/runner-warden/internal/hookapi"
 )
 
 const (
@@ -33,40 +38,62 @@ const (
 
 func updateCmd() *cobra.Command {
 	var target string
-	var check, noRestart, requireSig bool
+	var check, noRestart, requireSig, yes bool
 	c := &cobra.Command{
 		Use:   "update",
 		Short: "Update runner-warden to the latest release (verifies checksum and, with cosign, the signature)",
 		Long: "Downloads the release for this OS/arch, verifies it against the release's checksums.txt " +
 			"(and its cosign bundle when cosign is installed), replaces this binary and the systemd " +
 			"unit atomically, then restarts every configured instance. A restart drains: running jobs " +
-			"keep going and are adopted by the new version.",
+			"keep going and are adopted by the new version.\n\n" +
+			"Without root it needs no sudo: the service updates itself when asked over its control socket " +
+			"(you must be in its control_group, which setup sets up), and a copy of the CLI you own, such as " +
+			"~/.local/bin/runner-warden, is replaced in place.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			out := cmd.OutOrStdout()
 			tag := target
 			if tag == "" {
+				s := clikit.Spin(ui, "looking up the latest release")
 				t, err := latestTag(ctx)
 				if err != nil {
+					s.Stop(false, "could not look up the latest release")
 					return err
 				}
+				s.Stop(true, "latest release is "+t)
 				tag = t
 			}
 			want := strings.TrimPrefix(tag, "v")
-			if want == strings.TrimPrefix(version, "v") {
-				fmt.Fprintf(out, "runner-warden %s is up to date\n", version)
-				return nil
-			}
-			fmt.Fprintf(out, "update available: %s → %s\n", version, want)
-			if check {
-				return nil
-			}
 			exe, err := os.Executable()
 			if err != nil {
 				return err
 			}
 			if exe, err = filepath.EvalSymlinks(exe); err != nil {
 				return err
+			}
+			if os.Geteuid() != 0 && runtime.GOOS == "linux" {
+				if cl, rep, why := service(ctx); rep != nil {
+					return updateViaService(ctx, cl, rep, exe, want, requireSig, check, yes)
+				} else if why != "" && !writable(exe) {
+					return errors.New(why)
+				}
+			}
+			if want == strings.TrimPrefix(version, "v") {
+				fmt.Fprintf(out, "  %s runner-warden %s is up to date\n", ui.Mark("ok"), version)
+				return nil
+			}
+			fmt.Fprintf(out, "  %s %s → %s\n", ui.Bold("Update available"), version, ui.Paint(clikit.Palette.Accent, want))
+			if check {
+				return nil
+			}
+			if !writable(exe) && os.Geteuid() != 0 {
+				return fmt.Errorf("can't write %s without sudo: install the CLI for your user with the installer (it puts it in ~/.local/bin), or run sudo runner-warden update", exe)
+			}
+			if ui.Interactive && !yes {
+				ok, err := clikit.Confirm(ui, "Install "+want+" now? Running jobs keep going.", true)
+				if err != nil || !ok {
+					return err
+				}
 			}
 			bin, units, err := fetchRelease(ctx, want, requireSig, out)
 			if err != nil {
@@ -75,7 +102,10 @@ func updateCmd() *cobra.Command {
 			if err := replaceFile(exe, bin, 0o755); err != nil {
 				return fmt.Errorf("replace %s (run with sudo?): %w", exe, err)
 			}
-			fmt.Fprintf(out, "✅ installed %s %s\n", exe, want)
+			fmt.Fprintf(out, "  %s installed %s %s\n", ui.Mark("ok"), tildeHome(exe), want)
+			if os.Geteuid() != 0 {
+				return nil // a user's own copy: no units, no service to restart
+			}
 			if runtime.GOOS == "linux" {
 				if err := refreshUnits(ctx, units, out); err != nil {
 					return err
@@ -91,10 +121,12 @@ func updateCmd() *cobra.Command {
 				if err := exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", unit).Run(); err != nil {
 					continue
 				}
+				s := clikit.Spin(ui, "restarting "+unit+" (running jobs move to the new version)")
 				if out2, err := exec.CommandContext(ctx, "systemctl", "restart", unit).CombinedOutput(); err != nil {
+					s.Stop(false, "restart "+unit+" failed")
 					return fmt.Errorf("restart %s: %w: %s", unit, err, out2)
 				}
-				fmt.Fprintf(out, "✅ restarted %s\n", unit)
+				s.Stop(true, "restarted "+unit)
 			}
 			return nil
 		},
@@ -103,7 +135,111 @@ func updateCmd() *cobra.Command {
 	c.Flags().BoolVar(&check, "check", false, "only report whether an update is available")
 	c.Flags().BoolVar(&noRestart, "no-restart", false, "do not restart running instances")
 	c.Flags().BoolVar(&requireSig, "require-signature", false, "fail unless cosign verifies the release signature")
+	c.Flags().BoolVarP(&yes, "yes", "y", false, "do not ask before installing")
 	return c
+}
+
+// service finds the running service and whether this user may talk to it.
+// why explains a socket this user can't open.
+func service(ctx context.Context) (cl *hookapi.Client, rep *daemon.StatusReport, why string) {
+	cl, err := controlClient()
+	if err != nil {
+		return nil, nil, ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var r daemon.StatusReport
+	if err := cl.Status(ctx, &r); err != nil {
+		if errors.Is(err, os.ErrPermission) || strings.Contains(err.Error(), "permission denied") {
+			return nil, nil, "the service's control socket is root-only: run `sudo runner-warden setup` once to add your user to its control group, then log in again"
+		}
+		return nil, nil, ""
+	}
+	return cl, &r, ""
+}
+
+// updateViaService asks the service to install want as root, waits for it
+// to come back on that version, then updates this CLI if it is a separate
+// copy this user owns.
+func updateViaService(ctx context.Context, cl *hookapi.Client, rep *daemon.StatusReport, exe, want string, requireSig, check, yes bool) error {
+	out := ui.Out
+	svc := strings.TrimPrefix(rep.Version, "v")
+	if svc == want {
+		fmt.Fprintf(out, "  %s the service on %s runs %s, the latest\n", ui.Mark("ok"), rep.Instance, want)
+	} else {
+		fmt.Fprintf(out, "  %s %s → %s on %s\n", ui.Bold("Update available"), orUnknown(svc), ui.Paint(clikit.Palette.Accent, want), rep.Instance)
+		if check {
+			return nil
+		}
+		if ui.Interactive && !yes {
+			ok, err := clikit.Confirm(ui, "Update the service on "+rep.Instance+" now? Running jobs keep going.", true)
+			if err != nil || !ok {
+				return err
+			}
+		}
+		resp, err := cl.Update(ctx, hookapi.UpdateRequest{Version: "v" + want, RequireSignature: requireSig})
+		if err == nil && resp.Error != "" {
+			err = errors.New(resp.Error)
+		}
+		if err != nil {
+			return fmt.Errorf("the service could not start the update: %w", err)
+		}
+		s := clikit.Spin(ui, "the service is downloading, verifying and restarting")
+		if err := waitServiceVersion(ctx, cl, resp.Unit, want, 10*time.Minute); err != nil {
+			s.Stop(false, err.Error())
+			return exitCode(1)
+		}
+		s.Stop(true, rep.Instance+" runs "+want)
+	}
+	if strings.TrimPrefix(version, "v") == want || !writable(exe) || check {
+		return nil
+	}
+	bin, _, err := fetchRelease(ctx, want, requireSig, out)
+	if err != nil {
+		return err
+	}
+	if err := replaceFile(exe, bin, 0o755); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "  %s %s updated too\n", ui.Mark("ok"), tildeHome(exe))
+	return nil
+}
+
+// waitServiceVersion polls the service until it reports want, the update
+// unit fails, or the timeout passes. Calls fail while it restarts.
+func waitServiceVersion(ctx context.Context, cl *hookapi.Client, unit, want string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+		c, cancel := context.WithTimeout(ctx, 2*time.Second)
+		var r daemon.StatusReport
+		err := cl.Status(c, &r)
+		cancel()
+		if err == nil && strings.TrimPrefix(r.Version, "v") == want {
+			return nil
+		}
+		if unit != "" && exec.CommandContext(ctx, "systemctl", "is-failed", "--quiet", unit).Run() == nil {
+			return fmt.Errorf("the update failed: journalctl -u %s shows why", unit)
+		}
+	}
+	return fmt.Errorf("the service did not come back on %s within %s", want, timeout)
+}
+
+func orUnknown(s string) string {
+	if s == "" {
+		return "an older release"
+	}
+	return s
+}
+
+// writable reports whether this user can replace exe: write access to its
+// folder (for the rename) and to the file.
+func writable(exe string) bool {
+	return unix.Access(filepath.Dir(exe), unix.W_OK) == nil && unix.Access(exe, unix.W_OK) == nil
 }
 
 var httpClient = &http.Client{Timeout: 5 * time.Minute}
@@ -138,6 +274,33 @@ func get(ctx context.Context, url string, limit int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(resp.Body, limit))
 }
 
+// download is get with a progress bar sized from Content-Length.
+func download(ctx context.Context, url string, limit int64, label string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GET %s: %s", url, resp.Status)
+	}
+	if resp.ContentLength <= 0 {
+		return io.ReadAll(io.LimitReader(resp.Body, limit))
+	}
+	bar := clikit.NewBar(ui, label, resp.ContentLength, true)
+	var buf bytes.Buffer
+	if _, err := io.Copy(io.MultiWriter(&buf, bar.Writer()), io.LimitReader(resp.Body, limit)); err != nil {
+		bar.Fail(err.Error())
+		return nil, err
+	}
+	bar.Done(clikit.Size(int64(buf.Len())))
+	return buf.Bytes(), nil
+}
+
 // refreshUnits writes the release's systemd units that differ from the
 // installed ones. Enablement is left alone: setup decides that.
 func refreshUnits(ctx context.Context, units map[string][]byte, out io.Writer) error {
@@ -151,7 +314,7 @@ func refreshUnits(ctx context.Context, units map[string][]byte, out io.Writer) e
 			return err
 		}
 		changed = true
-		fmt.Fprintf(out, "✅ updated systemd unit %s\n", name)
+		fmt.Fprintf(out, "  %s updated systemd unit %s\n", ui.Mark("ok"), name)
 	}
 	if changed {
 		_ = exec.CommandContext(ctx, "systemctl", "daemon-reload").Run()
@@ -181,7 +344,7 @@ func fetchRelease(ctx context.Context, ver string, requireSig bool, out io.Write
 	if wantSum == "" {
 		return nil, nil, fmt.Errorf("no checksum for %s (unsupported platform?)", name)
 	}
-	archive, err := get(ctx, base+name, maxArchive)
+	archive, err := download(ctx, base+name, maxArchive, "Download")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -189,7 +352,7 @@ func fetchRelease(ctx context.Context, ver string, requireSig bool, out io.Write
 	if hex.EncodeToString(sum[:]) != wantSum {
 		return nil, nil, errors.New("checksum mismatch")
 	}
-	fmt.Fprintln(out, "✅ checksum verified")
+	fmt.Fprintf(out, "  %s checksum verified\n", ui.Mark("ok"))
 	gz, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {
 		return nil, nil, err
@@ -241,7 +404,7 @@ func verifySignature(ctx context.Context, base string, sums []byte, require bool
 		if require {
 			return errors.New("cosign not installed and --require-signature set")
 		}
-		fmt.Fprintln(out, "⚠️  cosign not installed: checksum verified, signature not checked")
+		fmt.Fprintf(out, "  %s cosign not installed: checksum verified, signature not checked\n", ui.Mark("warn"))
 		return nil
 	}
 	bundle, err := get(ctx, base+"checksums.txt.sigstore.json", 1<<20)
@@ -266,7 +429,7 @@ func verifySignature(ctx context.Context, base string, sums []byte, require bool
 	if b, err := c.CombinedOutput(); err != nil {
 		return fmt.Errorf("signature verification failed: %s", strings.TrimSpace(string(b)))
 	}
-	fmt.Fprintln(out, "✅ signature verified")
+	fmt.Fprintf(out, "  %s signature verified\n", ui.Mark("ok"))
 	return nil
 }
 

@@ -30,14 +30,19 @@ var instanceFlag string
 func main() {
 	daemon.Version = version
 	root := &cobra.Command{
-		Use:           "runner-warden",
-		Short:         "Autoscaling manager for self-hosted GitHub Actions runners",
-		SilenceUsage:  true,
-		SilenceErrors: true,
+		Use:              "runner-warden",
+		Short:            "Autoscaling manager for self-hosted GitHub Actions runners",
+		SilenceUsage:     true,
+		SilenceErrors:    true,
+		Args:             cobra.NoArgs,
+		PersistentPreRun: func(*cobra.Command, []string) { initUI() },
 	}
+	root.RunE = func(cmd *cobra.Command, _ []string) error { return runMenu(cmd) }
 	root.PersistentFlags().StringVar(&instanceFlag, "instance", "", "instance name (default: the only configured instance)")
+	root.PersistentFlags().BoolVar(&plainFlag, "plain", false, "no colour, no redrawn lines, no menus or questions")
+	root.PersistentFlags().BoolVar(&noColorFlag, "no-color", false, "no colour (also NO_COLOR=1)")
 	root.AddCommand(
-		versionCmd(), daemonCmd(), hookCmd(), statusCmd(), drainCmd(), killCmd(), macCmd(), logsCmd(), checkCmd(),
+		versionCmd(), aboutCmd(), daemonCmd(), hookCmd(), statusCmd(), drainCmd(), killCmd(), cleanupCmd(), macCmd(), logsCmd(), checkCmd(),
 		proxyCmd(), setupCmd(), migrateCmd(), configCmd(), windowsCmd(), uninstallCmd(), updateCmd(), agentCmd(), hostCmd(), registryCmd(),
 	)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -58,10 +63,17 @@ type exitCode int
 func (e exitCode) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
 
 func versionCmd() *cobra.Command {
-	return &cobra.Command{
+	var short bool
+	c := &cobra.Command{
 		Use:   "version",
-		Short: "Print the version",
+		Short: "Print the version (the about screen on a terminal)",
+		Long: "On a terminal, version shows the about screen. Piped, or with --short, it prints one line: " +
+			"runner-warden <version>, with the commit and build date in brackets when known.",
 		Run: func(cmd *cobra.Command, _ []string) {
+			if !short && ui.TTY && cmd.OutOrStdout() == os.Stdout {
+				showAbout()
+				return
+			}
 			fmt.Fprintf(cmd.OutOrStdout(), "runner-warden %s", version)
 			if commit != "" {
 				fmt.Fprintf(cmd.OutOrStdout(), " (%s, %s)", commit, date)
@@ -69,6 +81,8 @@ func versionCmd() *cobra.Command {
 			fmt.Fprintln(cmd.OutOrStdout())
 		},
 	}
+	c.Flags().BoolVar(&short, "short", false, "print one line, as when piped")
+	return c
 }
 
 // resolveInstance returns --instance, or the single configured instance.
@@ -79,6 +93,14 @@ func resolveInstance() (string, error) {
 	entries, err := filepath.Glob(filepath.Join(config.EtcDir, "*", "config.toml"))
 	if err != nil {
 		return "", err
+	}
+	if len(entries) == 0 {
+		// Without root, /etc/runner-warden may not be listable: the control
+		// sockets in /run name the running instances too.
+		socks, _ := filepath.Glob(filepath.Join(config.RunDir, "*.sock"))
+		for _, s := range socks {
+			entries = append(entries, filepath.Join(strings.TrimSuffix(s, ".sock"), "config.toml"))
+		}
 	}
 	switch len(entries) {
 	case 0:

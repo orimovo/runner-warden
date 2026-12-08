@@ -263,13 +263,13 @@ func (w *hostWizard) run(ctx context.Context) error {
 	for {
 		_, errs, code, err := c.Command(ctx, "echo ok", "")
 		if err == nil && code == 0 {
-			fmt.Fprintf(w.out, "✅ SSH to %s@%s works\n", h.SSHUser, h.Address)
+			fmt.Fprintf(w.out, "✓ SSH to %s@%s works\n", h.SSHUser, h.Address)
 			break
 		}
 		if err == nil {
 			err = fmt.Errorf("exit %d: %s", code, strings.TrimSpace(errs))
 		}
-		fmt.Fprintf(w.out, "❌ SSH failed: %v\n", err)
+		fmt.Fprintf(w.out, "✗ SSH failed: %v\n", err)
 		if w.f.yes || !w.yesNo("Try again?") {
 			return errors.New("cannot reach the machine over SSH")
 		}
@@ -377,10 +377,10 @@ func (w *hostWizard) keyStep(cfg *config.Config, h hostsetup.Host, pub string) e
 func (w *hostWizard) resolve(ctx context.Context, checks []hostsetup.Check) error {
 	for _, ch := range checks {
 		if ch.OK {
-			fmt.Fprintf(w.out, "✅ %s: %s\n", ch.Name, ch.Detail)
+			fmt.Fprintf(w.out, "✓ %s: %s\n", ch.Name, ch.Detail)
 			continue
 		}
-		fmt.Fprintf(w.out, "❌ %s: %s\n", ch.Name, ch.Detail)
+		fmt.Fprintf(w.out, "✗ %s: %s\n", ch.Name, ch.Detail)
 		if ch.Fix == nil {
 			if ch.Name == "Xcode in the guest" {
 				continue // optional
@@ -393,7 +393,7 @@ func (w *hostWizard) resolve(ctx context.Context, checks []hostsetup.Check) erro
 		if err := ch.Fix(ctx); err != nil {
 			return fmt.Errorf("%s: %w", ch.Name, err)
 		}
-		fmt.Fprintf(w.out, "✅ %s: done\n", ch.Name)
+		fmt.Fprintf(w.out, "✓ %s: done\n", ch.Name)
 	}
 	return nil
 }
@@ -426,7 +426,7 @@ func (w *hostWizard) save(ctx context.Context, h hostsetup.Host) error {
 		_ = os.WriteFile(w.path, src, 0o640) //nolint:gosec // restoring the original
 		return fmt.Errorf("the new config does not validate, left unchanged: %w", err)
 	}
-	fmt.Fprintf(w.out, "✅ saved (previous config: %s)\n", backup)
+	fmt.Fprintf(w.out, "✓ saved (previous config: %s)\n", backup)
 	if h.Kind == hostsetup.KindWindows {
 		fmt.Fprintln(w.out, "Installing the baseline and runner files on the PC (a few minutes)…")
 		if err := w.setupWindows(ctx, cfg, h.Name); err != nil {
@@ -444,7 +444,7 @@ func (w *hostWizard) save(ctx context.Context, h hostsetup.Host) error {
 	if err := w.waitUp(ctx, h.Name, 5*time.Minute); err != nil {
 		return fmt.Errorf("%w; see `runner-warden logs`", err)
 	}
-	fmt.Fprintf(w.out, "✅ %s is linked. `runner-warden status` shows it under MACHINE.\n", h.Name)
+	fmt.Fprintf(w.out, "✓ %s is linked. `runner-warden status` shows it under MACHINE.\n", h.Name)
 	return nil
 }
 

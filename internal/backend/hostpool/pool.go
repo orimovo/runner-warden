@@ -394,3 +394,7 @@ func (p *Pool) Persistent(ctx context.Context) ([]core.PersistentContainer, erro
 	}
 	return p.local.Persistent(ctx)
 }
+
+// Member returns the named host, for features only some members have
+// (cleanup plans); nil when there is none.
+func (p *Pool) Member(name string) Member { return p.hosts[name] }

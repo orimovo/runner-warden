@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 
 	dockerclient "github.com/docker/docker/client"
 	"github.com/spf13/cobra"
@@ -56,6 +57,7 @@ func daemonCmd() *cobra.Command {
 				return err
 			}
 			loops := map[string]func(context.Context) error{}
+			var localGC atomic.Pointer[imagegc.Collector] // set by MakeBackends, read by cleanup requests
 			d, err := daemon.New(daemon.Options{
 				Config: cfg,
 				Log:    log,
@@ -123,6 +125,7 @@ func daemonCmd() *cobra.Command {
 							return nil, nil, err
 						}
 						loops["imagegc"] = func(ctx context.Context) error { gc.Loop(ctx); return ctx.Err() }
+						localGC.Store(gc)
 					}
 					if cfg.MacOS.Enabled {
 						pool, err := newMacHosts(cfg, hostID, log)
@@ -144,6 +147,12 @@ func daemonCmd() *cobra.Command {
 					return bs, win, nil
 				},
 				Loops: loops,
+				DiskGC: func() daemon.DiskGC {
+					if gc := localGC.Load(); gc != nil {
+						return gc
+					}
+					return nil
+				},
 			})
 			if err != nil {
 				return err
