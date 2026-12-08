@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/orimovo/runner-warden/internal/core"
 	gh "github.com/orimovo/runner-warden/internal/github"
@@ -30,7 +29,8 @@ type ScanInput struct {
 	Only []string
 	// Concurrency bounds parallel repo scans (default 4).
 	Concurrency int
-	// Progress, when set, is called with (done, total) after each repo.
+	// Progress, when set, is called with (done, total) after each repo, one
+	// call at a time.
 	Progress func(done, total int)
 }
 
@@ -93,7 +93,8 @@ func Scan(ctx context.Context, in ScanInput) (*Result, error) {
 	}
 	sem := make(chan struct{}, conc)
 	var wg sync.WaitGroup
-	var done atomic.Int32
+	var mu sync.Mutex
+	done := 0
 	for i, k := range keys {
 		wg.Add(1)
 		sem <- struct{}{}
@@ -101,7 +102,10 @@ func Scan(ctx context.Context, in ScanInput) (*Result, error) {
 			defer func() { <-sem; wg.Done() }()
 			res[i].uses, res[i].errs = scanRepo(ctx, in, repos[k])
 			if in.Progress != nil {
-				in.Progress(int(done.Add(1)), len(keys))
+				mu.Lock()
+				done++
+				in.Progress(done, len(keys))
+				mu.Unlock()
 			}
 		}()
 	}
