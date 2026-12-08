@@ -286,7 +286,7 @@ func (h *Host) Start(ctx context.Context, spec core.RunnerSpec) (core.Handle, er
 		return core.Handle{}, err
 	}
 	esc := strings.ReplaceAll(runCmd, "$", `\$`) // the heredoc expands only $D
-	script := strings.Replace(pruneScript, "PRUNE_KB", strconv.Itoa(pruneBelowKB), 1) + `set -e
+	script := strings.Replace(pruneScript, "PRUNE_KB", strconv.Itoa(pruneBelowKB), 1) + h.pinScript(spec.KeepTools) + `set -e
 D=` + h.dir(spec.Name) + `
 TOOLS=` + h.tools() + `
 mkdir -p "$(dirname "$D")" "$TOOLS" && rm -rf "$D"

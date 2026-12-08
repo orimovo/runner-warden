@@ -75,3 +75,15 @@ func TestAllowed(t *testing.T) {
 		t.Error("empty allowlist must deny")
 	}
 }
+
+func TestKeepTools(t *testing.T) {
+	f, err := Parse([]byte("keep_tools:\n  - flutter/isolink-*\n  - cocoapods\n"))
+	if err != nil || len(f.KeepTools) != 2 || f.KeepTools[0] != "flutter/isolink-*" {
+		t.Fatalf("%+v %v", f, err)
+	}
+	for _, bad := range []string{"a/b/c", "x;rm -rf ~", "$(id)", "../etc", "flutter/'x'", "[", ""} {
+		if _, err := Parse([]byte("keep_tools: [\"" + bad + "\"]\n")); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
