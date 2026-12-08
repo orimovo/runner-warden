@@ -390,6 +390,21 @@ Skipping `actions/cache` where runner-warden keeps the cache (a job's own `env:`
   with: { path: ~/.nuget/packages, key: nuget-${{ hashFiles('**/*.csproj') }} }
 ```
 
+## Finding shared dependencies
+
+`runner-warden deps` reads every workflow (and `.github/runner-warden.yml`) on the default branch of each repo the instance serves and lists what jobs bring onto the runners, grouped across repos. It needs the GitHub token (so `sudo` if only root can read it) and changes nothing.
+
+| Found | From | Suggested when two or more repos use it on this instance's Linux runners |
+|---|---|---|
+| Images | `container:`, `services:`, `docker://` steps, `docker run`/`pull` in `run:`, the repo file's `image:` | None: image GC keeps an image while jobs use it |
+| Volumes | Named volumes in `container`/`services` `volumes:` and `docker run -v` | `[volume_gc] keep` (when volume GC is on) |
+| Host folders | Absolute host paths in the same mounts | A `[[cache]]` for the folder |
+| Cached paths | `actions/cache` `path:` | `[auto_cache] scope = "org"` for paths the automatic cache keeps, else a `[[cache]]`; with org scope already, skipping `actions/cache` (above) |
+| Tools | `setup-node/python/go/java/dotnet`, `setup-ruby`, `flutter-action`, `setup-dart`, `setup-terraform`, `pnpm` versions | `[auto_cache] scope = "org"` |
+| apt packages | `apt-get install` / `apt install` in `run:` | One `[[linux.build]]` with them and a `[[cost]]` per repo naming it |
+
+The runner column says where each runs: `linux`, `macos`, `windows` (this instance), `hosted` (GitHub's), `other` (another self-hosted runner) or `expr` (an expression known only at run time). `runs-on: ${{ matrix.os }}` over a literal list counts each entry. Overlap that is only on GitHub-hosted or other runners is listed but gets no suggestion. Values made of expressions (`${{ }}`, `$VAR`) are skipped.
+
 ## Per-project runner images
 
 Keep the default image lean; projects that need more ship their own image built `FROM` it (or from any image that meets [what an image needs](#the-runner-image)).

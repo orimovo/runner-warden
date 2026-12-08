@@ -49,6 +49,7 @@ func menuItems() []menuItem {
 		{clikit.Item{Label: "Status", Hint: "live view of hosts, runners and jobs", Command: "runner-warden status"}, []string{"status"}},
 		{clikit.Item{Label: "Logs", Hint: "follow the service log", Command: "runner-warden logs -f"}, []string{"logs", "-f"}},
 		{clikit.Item{Label: "Clean up disk", Hint: "free space on every host", Command: "runner-warden cleanup"}, []string{"cleanup"}},
+		{clikit.Item{Label: "Dependencies", Hint: "images, caches and tools shared across repos", Command: "runner-warden deps"}, []string{"deps"}},
 		{clikit.Item{Label: "Drain", Hint: "stop taking new jobs (running jobs finish)", Command: "runner-warden drain"}, []string{"drain"}},
 		{clikit.Item{Label: "Resume", Hint: "take jobs again after a drain", Command: "runner-warden drain --off"}, []string{"drain", "--off"}},
 		{clikit.Item{Label: "Update", Hint: "install the latest release", Command: "runner-warden update"}, []string{"update"}},

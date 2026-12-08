@@ -53,6 +53,7 @@ Needs: Linux with systemd and cgroup v2, Docker 25+, `gh` logged in as a user wi
 | *(no command)* | On a terminal, a menu of the commands below |
 | `setup` | Install or update an instance (idempotent; `--dry-run` shows the plan); asks for sudo itself |
 | `cleanup [host]` | Free disk on every host: Docker images and build cache here and on linked Linux hosts, a Mac's guest caches and tool cache, and Tart VMs and images you name. Pick in a checklist; VMs and images need their name typed. `--dry-run`, `--json`, or `--yes` with `--include`/`--delete` for scripts |
+| `deps [--all] [--repo R]` | Map what the served repos' workflows bring onto the runners (images, volumes, host folders, cached paths, tool versions, apt packages) by repo and runner, mark what two or more repos share, and print the config that would serve it once. Reads only; `--json` for scripts |
 | `update [--check]` | Install the latest release, with a progress bar; no sudo needed |
 | `about`, `version` | Version, build, where the CLI and service are; `version --short` (or piped) prints one line |
 | `status [--once\|--json]` | Live view of lanes, held/running jobs, memory and runners (`--once` / `--json` for a snapshot) |

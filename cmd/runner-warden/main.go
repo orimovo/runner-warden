@@ -42,7 +42,7 @@ func main() {
 	root.PersistentFlags().BoolVar(&plainFlag, "plain", false, "no colour, no redrawn lines, no menus or questions")
 	root.PersistentFlags().BoolVar(&noColorFlag, "no-color", false, "no colour (also NO_COLOR=1)")
 	root.AddCommand(
-		versionCmd(), aboutCmd(), daemonCmd(), hookCmd(), statusCmd(), drainCmd(), killCmd(), cleanupCmd(), macCmd(), logsCmd(), checkCmd(),
+		versionCmd(), aboutCmd(), daemonCmd(), hookCmd(), statusCmd(), drainCmd(), killCmd(), cleanupCmd(), depsCmd(), macCmd(), logsCmd(), checkCmd(),
 		proxyCmd(), setupCmd(), migrateCmd(), configCmd(), windowsCmd(), uninstallCmd(), updateCmd(), agentCmd(), hostCmd(), registryCmd(),
 	)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
