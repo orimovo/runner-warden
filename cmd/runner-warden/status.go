@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
 
+	"github.com/orimovo/runner-warden/internal/core"
 	"github.com/orimovo/runner-warden/internal/daemon"
 	"github.com/orimovo/runner-warden/internal/scheduler"
 )
@@ -185,6 +186,8 @@ func renderStatus(out io.Writer, rep daemon.StatusReport) {
 		state := "reachable"
 		if !rep.MacHosts[h] {
 			state = "UNREACHABLE"
+		} else if i := slices.IndexFunc(rep.MacDisks, func(d core.HostDisk) bool { return d.Host == h }); i >= 0 && rep.MacDisks[i].Paused != "" {
+			state = "PAUSED (disk)"
 		}
 		fmt.Fprintf(mw, "%s\t%s\t%s\t%s\t%d\n", h, "macos host", state, "-", busyOn[h])
 	}
@@ -282,6 +285,7 @@ func renderStatus(out io.Writer, rep daemon.StatusReport) {
 		}
 		_ = w.Flush()
 	}
+	renderMacDisks(out, rep.MacDisks)
 	if len(rep.Persistent) > 0 {
 		fmt.Fprintln(out)
 		w := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
@@ -290,6 +294,62 @@ func renderStatus(out io.Writer, rep daemon.StatusReport) {
 			fmt.Fprintf(w, "%s\t%s\n", c.Name, size(c.Mem))
 		}
 		_ = w.Flush()
+	}
+}
+
+// renderMacDisks shows each Mac's guest and host free space separately, its
+// tool cache against the budget, and VMs left for a person to delete.
+func renderMacDisks(out io.Writer, ds []core.HostDisk) {
+	for _, d := range ds {
+		if d.CheckedAt.IsZero() && d.ToolCache < 0 && len(d.Unused) == 0 {
+			continue
+		}
+		free := func(f, total, minimum int64) string {
+			if f < 0 {
+				return "unknown"
+			}
+			s := size(f) + " free of " + size(total)
+			if minimum > 0 {
+				s += " (min " + size(minimum) + ")"
+			}
+			return s
+		}
+		fmt.Fprintf(out, "\n%s (macos host)  guest disk %s; host disk %s\n", d.Host,
+			free(d.GuestFree, d.GuestSize, d.MinGuestFree), free(d.HostFree, d.HostSize, d.MinHostFree))
+		if d.Paused != "" {
+			fmt.Fprintf(out, "  PAUSED: %s\n", d.Paused)
+		}
+		if d.ToolCache >= 0 {
+			budget := "no budget"
+			if d.ToolCacheMax > 0 {
+				budget = "budget " + size(d.ToolCacheMax) + ", trimmed to " + size(d.ToolTarget)
+			}
+			fmt.Fprintf(out, "  tool cache %s (%s; least recently used go first)\n", size(d.ToolCache), budget)
+			w := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
+			fmt.Fprintln(w, "  TOOL\tSIZE\tLAST USED\t")
+			for _, t := range d.Tools {
+				note := ""
+				if t.Pinned {
+					note = "pinned"
+				}
+				fmt.Fprintf(w, "  %s\t%s\t%s\t%s\n", t.Name, size(t.Bytes), time.Since(t.LastUsed).Truncate(time.Minute).String()+" ago", note)
+			}
+			_ = w.Flush()
+		}
+		for _, t := range d.Evicted {
+			fmt.Fprintf(out, "  removed %s (%s)\n", t.Name, size(t.Bytes))
+		}
+		if d.Abandoned > 0 {
+			fmt.Fprintf(out, "  %d abandoned runner dir(s) removed since start\n", d.Abandoned)
+		}
+		if len(d.Unused) > 0 {
+			fmt.Fprintln(out, "  not used by runner-warden (delete by hand with tart delete if no longer needed):")
+			w := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
+			for _, v := range d.Unused {
+				fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\n", v.Name, v.Source, dash(v.State), size(v.Bytes), v.Comment)
+			}
+			_ = w.Flush()
+		}
 	}
 }
 

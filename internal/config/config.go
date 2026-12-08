@@ -481,6 +481,22 @@ type MacHost struct {
 	Tart     string   `toml:"tart"`      // default /opt/homebrew/bin/tart
 	GuestUID int      `toml:"guest_uid"` // the guest user's uid; default 501
 	Targets  []string `toml:"targets"`   // owners or owner/repo; ["*"] for any
+
+	// ToolCacheMax is the budget of the guest's shared tool cache (_tool):
+	// once it is exceeded, the least recently used tool versions are removed
+	// between jobs until it is at ToolCacheTarget (default 80% of the max).
+	// 0 keeps every tool.
+	ToolCacheMax    Size `toml:"tool_cache_max"`
+	ToolCacheTarget Size `toml:"tool_cache_target"`
+	// ToolCachePinned are tools ("flutter") or tool versions
+	// ("flutter/custom-*", shell patterns) that are never removed.
+	ToolCachePinned []string `toml:"tool_cache_pinned"`
+	// MinGuestFree and MinHostFree are the free space the guest's disk and
+	// the Mac's tart disk need before a job is accepted (defaults 10GiB and
+	// 20GiB). Below them, idle cleanup runs; if space stays low the host
+	// takes no jobs until it recovers.
+	MinGuestFree Size `toml:"min_guest_free"`
+	MinHostFree  Size `toml:"min_host_free"`
 }
 
 // SSHAddr is the host's address with the port filled in.
@@ -733,6 +749,11 @@ func (c *Config) ApplyDefaults() {
 		if h.GuestUID == 0 {
 			h.GuestUID = 501
 		}
+		if h.ToolCacheTarget == 0 {
+			h.ToolCacheTarget = h.ToolCacheMax / 5 * 4
+		}
+		defSize(&h.MinGuestFree, 10*units.GiB)
+		defSize(&h.MinHostFree, 20*units.GiB)
 	}
 	for i := range c.Linux.Hosts {
 		h := &c.Linux.Hosts[i]
@@ -987,6 +1008,14 @@ func (c *Config) Validate() error {
 		}
 		if len(h.Targets) == 0 {
 			add("macos.host %q: set targets (owners or owner/repo; [\"*\"] for any)", h.Name)
+		}
+		if h.ToolCacheMax < 0 || h.ToolCacheTarget < 0 || h.ToolCacheTarget > h.ToolCacheMax {
+			add("macos.host %q: tool_cache_target must be between 0 and tool_cache_max", h.Name)
+		}
+		for _, p := range h.ToolCachePinned {
+			if _, err := path.Match(p, ""); err != nil || p == "" || strings.Count(p, "/") > 1 {
+				add("macos.host %q: tool_cache_pinned %q must be a tool or tool/version pattern", h.Name, p)
+			}
 		}
 	}
 	if c.MacOS.Enabled && len(c.MacOS.Hosts) == 0 {

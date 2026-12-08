@@ -232,6 +232,10 @@ func newMacHosts(cfg *config.Config, hostID string, log *slog.Logger) (*hostpool
 				KnownHosts: filepath.Join(cfg.StateDir, "macos", h.Name, "known_hosts"),
 			}),
 			Log: log.With("backend", "macos"),
+			Disk: tartvm.DiskPolicy{
+				ToolCacheMax: int64(h.ToolCacheMax), ToolCacheTarget: int64(h.ToolCacheTarget), Pinned: h.ToolCachePinned,
+				MinGuestFree: int64(h.MinGuestFree), MinHostFree: int64(h.MinHostFree),
+			},
 		}))
 	}
 	return hostpool.NewPool(nil, core.Caps{OS: core.MacOS}, hosts, log.With("backend", "macos")), nil

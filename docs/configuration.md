@@ -121,7 +121,12 @@ vm = "runner-xcode"              # a running tart VM with the guest agent
 targets = ["my-org"]             # add "macos" to the target's os list too
 # The VM persists between jobs. When its disk has under 20 GiB free, each job
 # start first clears Xcode DerivedData/Archives, simulator caches and the
-# Homebrew, SwiftPM and CocoaPods caches; the tool cache (_tool) is kept.
+# Homebrew, SwiftPM and CocoaPods caches.
+tool_cache_max = "10GiB"         # budget for the shared tool cache (_tool); default: none
+tool_cache_target = "8GiB"       # trimmed down to this; default 80% of the max
+tool_cache_pinned = ["flutter/custom-*"]  # tools or tool/version patterns never removed
+min_guest_free = "10GiB"         # free space the guest needs to take a job (default)
+min_host_free = "20GiB"          # free space the Mac's tart storage needs (default)
 
 [[windows.package]]              # kept installed on every Windows VM and host (winget)
 id = "Microsoft.VisualStudio.2022.BuildTools"
@@ -198,6 +203,11 @@ A `[[macos.host]]` runs macOS jobs in a tart VM on another Mac, one at a time. W
 | Clock | The guest clock is synced when it drifts over 30s (a sleeping Mac leaves it behind, and the runner's token then looks expired) |
 | Budget | Uses none of this host's memory or CPU. Waiting macOS jobs never hold back jobs here |
 | Outages | Probed every minute; a sleeping or unreachable Mac takes no jobs. runner-warden does not start the VM |
+| Tool cache | With `tool_cache_max` set, after each job (once the VM is idle) runner-warden measures `_tool` per tool version (`_tool/<tool>/<version>`). Over the budget, it removes the least recently used versions until the cache is at `tool_cache_target`, never one matching `tool_cache_pinned`. A version's last use is recorded outside the cache, from processes running out of it (sampled every 15s during a job) and from paths in the job's runner logs; a version never seen in use counts from when it was installed. The cache is measured again at most every 30 minutes while idle |
+| Free space | Before each job, the guest's data volume and the Mac's tart storage (`$TART_HOME`, default `~/.tart`) are checked against `min_guest_free` and `min_host_free`. If either is short, the guest's rebuildable caches are cleared and the tool cache trimmed to its target, then both are checked again. If space is still short the host is paused: it takes no jobs, `status` shows it `PAUSED (disk)` and names the filesystem, and it resumes once a check (every minute while paused) finds room. Guest and host free space are reported separately, since freeing space in the guest does not always give it back to the Mac |
+| Abandoned runners | Every 5 minutes, a runner dir with no runner-warden job, no running launchd job or process and older than 10 minutes (left by a failed cleanup or a restart) is removed |
+| Slot | Cleanup and trimming hold the Mac's slot: a job never starts while they run |
+| Other VMs | Stopped tart VMs other than `vm`, and cached images, are listed in `status` with their allocated size (clones can share some of it). runner-warden never deletes a VM or image: `tart delete` them yourself once you know you no longer need them as templates |
 
 ## Sizing jobs
 
@@ -363,7 +373,7 @@ Every Linux runner gets its scope's cache dir (`/var/cache/runner-warden/<instan
 | Precedence | A `[[cache]]` that sets the same variable wins; a job's own `env:` wins over both |
 | Hot path | Each scope records its last use. Every 30 minutes each machine's caches are measured (`status` shows a CACHES table) and the least recently used scopes not in use are removed until that machine's fit `max_size` |
 | Linux hosts | Same dirs (created for the runner user), measured and trimmed through the agent |
-| Windows, macOS | Their tool cache and the guest user's home already persist |
+| Windows, macOS | Their tool cache and the guest user's home already persist; on a Mac, `tool_cache_max` bounds the tool cache (see macOS hosts) |
 | With `actions/cache` | Still downloads on a hit. Skip it when the local cache is there (below) |
 
 Skipping `actions/cache` where runner-warden keeps the cache (a job's own `env:` setting the same variable hides runner-warden's, so read `RW_CACHE_DIR`):

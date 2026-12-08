@@ -602,6 +602,9 @@ type StatusReport struct {
 	// MacHostNames order.
 	MacHosts     map[string]bool `json:"mac_hosts,omitempty"`
 	MacHostNames []string        `json:"mac_host_names,omitempty"`
+	// MacDisks are each Mac's guest and host disks, tool cache and the tart
+	// VMs it does not use, as last checked.
+	MacDisks []core.HostDisk `json:"mac_disks,omitempty"`
 	// WindowsVMs lists every configured VM, up or not.
 	WindowsVMs []string `json:"windows_vms,omitempty"`
 	// Persistent are containers that outlive runners; their memory counts as
@@ -692,6 +695,9 @@ func (d *Daemon) status(ctx context.Context) StatusReport {
 		rep.MacHosts = mh.HostsUp()
 		for _, h := range d.cfg.MacOS.Hosts {
 			rep.MacHostNames = append(rep.MacHostNames, h.Name)
+		}
+		if dr, ok := mh.(interface{ Disks() []core.HostDisk }); ok {
+			rep.MacDisks = dr.Disks()
 		}
 	}
 	if d.win != nil {

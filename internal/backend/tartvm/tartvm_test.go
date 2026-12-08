@@ -37,6 +37,11 @@ func (f *fakeMac) Command(_ context.Context, cmd, stdin string) (string, string,
 	return "", "", 0, nil
 }
 
+// hostCmd is a command for the Mac itself rather than its guest.
+func hostCmd(cmd string) bool {
+	return cmd == "/bin/sh -s" || strings.HasSuffix(cmd, " list --format json")
+}
+
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
 const runner = "rw-ci-h1-0000abcd"
@@ -60,6 +65,9 @@ func TestProbeInstallsTemplateAndSyncsClock(t *testing.T) {
 	}
 	var synced, installed bool
 	for _, c := range f.calls {
+		if hostCmd(c.cmd) {
+			continue // disk checks run on the Mac itself
+		}
 		if !strings.HasPrefix(c.cmd, "/opt/homebrew/bin/tart exec -i vm1 ") {
 			t.Fatalf("not a guest command: %q", c.cmd)
 		}
