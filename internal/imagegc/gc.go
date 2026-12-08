@@ -157,7 +157,10 @@ func (c *Collector) diskPercent(ctx context.Context) (int, error) {
 }
 
 // Run executes one GC pass now.
-func (c *Collector) Run(ctx context.Context) (Result, error) {
+func (c *Collector) Run(ctx context.Context) (Result, error) { return c.RunWith(ctx, All) }
+
+// RunWith executes the parts of a pass that o picks.
+func (c *Collector) RunWith(ctx context.Context, o RunOptions) (Result, error) {
 	var res Result
 	if pct, err := c.diskPercent(ctx); err == nil {
 		res.DiskPercentWas = pct
@@ -165,7 +168,7 @@ func (c *Collector) Run(ctx context.Context) (Result, error) {
 
 	// Volumes first and outside the pull gate: they hold no image content, and
 	// removing many must neither hold pulls nor wait for them.
-	if c.cfg.Volumes.Enabled {
+	if c.cfg.Volumes.Enabled && o.Volumes {
 		if err := c.pruneVolumes(ctx, &res); err != nil {
 			if ctx.Err() != nil {
 				return res, ctx.Err()
@@ -182,6 +185,9 @@ func (c *Collector) Run(ctx context.Context) (Result, error) {
 			g.Resume()
 		}
 	}()
+	if !o.Images && !o.BuildCache {
+		return res, nil
+	}
 	// New pulls are held; wait for those already running to finish.
 	if !c.drain(ctx) {
 		res.DrainTimedOut = true
@@ -192,9 +198,12 @@ func (c *Collector) Run(ctx context.Context) (Result, error) {
 		return res, nil
 	}
 
-	cands, err := c.candidates(ctx)
-	if err != nil {
-		return res, err
+	var cands []candidate
+	if o.Images {
+		var err error
+		if cands, err = c.candidates(ctx); err != nil {
+			return res, err
+		}
 	}
 	for _, cand := range cands {
 		if c.inFlight() > 0 {
@@ -220,7 +229,7 @@ func (c *Collector) Run(ctx context.Context) (Result, error) {
 		}
 	}
 
-	if !res.AbortedPulls && c.cfg.UnusedFor > 0 && c.inFlight() == 0 {
+	if o.BuildCache && !res.AbortedPulls && c.cfg.UnusedFor > 0 && c.inFlight() == 0 {
 		f := filters.NewArgs(filters.Arg("until", c.cfg.UnusedFor.String()))
 		rep, err := c.cfg.Docker.BuildCachePrune(ctx, build.CachePruneOptions{Filters: f})
 		if err != nil {

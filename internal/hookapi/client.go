@@ -217,3 +217,17 @@ func (c *Client) MacCleanup(ctx context.Context, req MacCleanupRequest) (MacClea
 	err := c.do(ctx, http.MethodPost, PathMacCleanup, req, &r)
 	return r, err
 }
+
+// Update asks the service to install a release of itself.
+func (c *Client) Update(ctx context.Context, req UpdateRequest) (UpdateResponse, error) {
+	var r UpdateResponse
+	err := c.do(ctx, http.MethodPost, PathUpdate, req, &r)
+	return r, err
+}
+
+// Cleanup lists (dry run) or carries out disk cleanup on the hosts.
+func (c *Client) Cleanup(ctx context.Context, req CleanupRequest) (CleanupResponse, error) {
+	var r CleanupResponse
+	err := c.do(ctx, http.MethodPost, PathCleanup, req, &r)
+	return r, err
+}

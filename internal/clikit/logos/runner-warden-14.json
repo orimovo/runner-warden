@@ -1,0 +1,23 @@
+{
+ "name": "runner-warden",
+ "width": 14,
+ "height": 16,
+ "rows": [
+  "- - - - - d089fb bf73fb bb6ffb c77efb - - - - -",
+  "- - - c37bfa b264fa a44fff 8d3bfc 8939fd 9b48ff a65bfb b76ffa - - -",
+  "d092f8 bd70fd ac57ff 9542ff 7f32fd 732cf9 6f2bfa 6e2bfb 6d2af9 7027fd 8230ff 9845ff aa5afd -",
+  "b46bf8 8b3aff 732af9 6c27fa 6826fa 6424fb 6226fa 6129fa 5b27f9 5970f0 539bed 583cf5 792eff a459f9",
+  "a156f9 712bf9 6525fa 5f22fb 5b22fa 5622f8 501bf5 5018f4 4b3ff1 4eefe5 35ffe7 3695f1 611df8 904bf9",
+  "964df9 6423fb 5821fa 5421f9 4f24f7 4827f1 4984ea 4385ea 3c4ceb 2ceceb 14fcf2 1f9df3 571af6 8645fa",
+  "8c46f9 5920fa 4c1bf5 4320ef 4118ee 3e5bea 42ffe7 2affed 267fe9 12dcf4 02fcfb 1892f3 5016f2 8241fa",
+  "8644f9 511af7 413dec 40c7e7 3599e8 2d6ae7 1bfbf0 0df5f6 1687ea 07cef7 00effe 158cf2 4d15f1 7e3ef9",
+  "8746fa 4f13f6 3086eb 1cfff2 14ecf3 1981e8 05ebfa 01e9fc 127ce9 05c4f7 00e4fe 1586f2 4e15f3 8240fb",
+  "924efc 5a18fb 1d80ef 01f1fc 04cff9 117ce9 02d9fb 01dafd 1077e9 05bbf8 01d8fd 1583f2 5a19fb 8c49fb",
+  "a562fa 7124ff 1b73ef 00efff 02cdfa 126de8 00dcfd 00defe 126be8 04bdf8 00e1ff 157df2 7224ff -",
+  "- 863cf9 4033f8 0c9ef2 1479ef 291fe4 0f8af0 0e90f1 2a21e6 186dee 0b9ff2 413afb 8a3df8 -",
+  "- - 7b32fd 4511f2 3b10ea 3e15ee 3810ea 380fea 3f15ee 3d10ec 4910f3 8034fd - -",
+  "- - - 7e36ff 5a1dff 4614f2 4616f1 4616f1 4714f1 5d1dff 823aff - - -",
+  "- - - - 8e3ffd 7327ff 5a18f9 5b18fa 7429ff 9143fd - - - -",
+  "- - - - - a654fc 8f3efc 903ffd a958fc - - - - -"
+ ]
+}

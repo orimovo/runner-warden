@@ -1,0 +1,17 @@
+{
+ "name": "orimovo",
+ "width": 10,
+ "height": 10,
+ "rows": [
+  "- - - 08b2fd 07d6ff 09c3f3 - - - -",
+  "- 1786fb 14a4ff 0ca6fd 06beff - - 2fe8c2 2fe8c0 -",
+  "- 1e84ff - - - - - 2fe8c0 2fe8c1 -",
+  "255efa 2167fb - - - - - - - -",
+  "3660ff 285cfa - - 50ecfc 25cbff - - - 0bcaf8",
+  "475eff 365cfa - - 1bbcff 18a3ff - - 06b5fa 07d6ff",
+  "5056fc 4758fc - - - - - - 0ca5fc 08adfc",
+  "- 5d60ff - - - - - - 13a4ff -",
+  "- 5f56fd 5d60ff 4859fc 3859fa 295bf8 2168fc 1e85ff 1786fb -",
+  "- - - 5358fd 475eff 365fff 2661fd - - -"
+ ]
+}

@@ -1,0 +1,66 @@
+package linuxhost
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/orimovo/runner-warden/internal/core"
+)
+
+// CleanupPlan lists what `runner-warden cleanup` could remove from this
+// host's Docker: unused images and old build cache, as the automatic pass
+// on the daemon's own host would.
+func (h *Host) CleanupPlan(ctx context.Context, unusedFor time.Duration) core.CleanupHost {
+	ch := core.CleanupHost{Host: h.cfg.Name, Kind: "linux-host", Free: -1, DryRun: true}
+	if !h.Up() {
+		ch.Error = "host is unreachable"
+		return ch
+	}
+	resp, err := h.call(ctx, Request{Op: OpDiskGC, GC: &DiskGC{DryRun: true, Images: true, BuildCache: true, UnusedFor: unusedFor}})
+	if err != nil || resp.GC == nil {
+		ch.Error = errText(err, "the agent did not answer the plan (update it: it updates itself at the next probe)")
+		return ch
+	}
+	g := resp.GC
+	ch.Free, ch.Size, ch.Note = g.Free, g.Size, g.Note
+	ch.Items = append(ch.Items,
+		core.CleanupItem{ID: "images", Label: fmt.Sprintf("unused Docker images (%d, untouched for %s)", g.Images, unusedFor), Bytes: g.ImageBytes, Class: core.CleanAuto},
+		core.CleanupItem{ID: "build-cache", Label: "Docker build cache untouched for " + unusedFor.String(), Bytes: g.BuildCacheBytes, Class: core.CleanAuto})
+	return ch
+}
+
+// CleanupRun removes the picked parts on the host.
+func (h *Host) CleanupRun(ctx context.Context, ids []string, unusedFor time.Duration) core.CleanupHost {
+	ch := core.CleanupHost{Host: h.cfg.Name, Kind: "linux-host", Free: -1}
+	req := &DiskGC{Images: slices.Contains(ids, "images"), BuildCache: slices.Contains(ids, "build-cache"), UnusedFor: unusedFor}
+	if !req.Images && !req.BuildCache {
+		return ch
+	}
+	before, _ := h.call(ctx, Request{Op: OpDiskGC, GC: &DiskGC{DryRun: true, UnusedFor: unusedFor}})
+	resp, err := h.call(ctx, Request{Op: OpDiskGC, GC: req})
+	if err != nil || resp.GC == nil {
+		ch.Error = errText(err, "the agent did not answer")
+		return ch
+	}
+	g := resp.GC
+	ch.Free, ch.Size, ch.Note = g.Free, g.Size, g.Note
+	if req.Images {
+		ch.Done = append(ch.Done, "images")
+	}
+	if req.BuildCache {
+		ch.Done = append(ch.Done, "build-cache")
+	}
+	if before.GC != nil && before.GC.Free >= 0 && g.Free > before.GC.Free {
+		ch.Freed = g.Free - before.GC.Free
+	}
+	return ch
+}
+
+func errText(err error, otherwise string) string {
+	if err != nil {
+		return err.Error()
+	}
+	return otherwise
+}

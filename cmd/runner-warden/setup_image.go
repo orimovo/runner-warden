@@ -161,25 +161,25 @@ func checkImageAccess(ctx context.Context, out io.Writer, in *bufio.Reader, cfg 
 	}
 	err = imageAccess(ctx, cfg.Linux.DockerSocket, ref, store.PullAuth(ref))
 	if err == nil {
-		fmt.Fprintf(out, "✅ runner image %s can be pulled\n", ref)
+		fmt.Fprintf(out, "✓ runner image %s can be pulled\n", ref)
 		return nil
 	}
 	if !refused(err) {
-		fmt.Fprintf(out, "⚠️  could not check runner image %s: %v\n", ref, err)
+		fmt.Fprintf(out, "! could not check runner image %s: %v\n", ref, err)
 		return nil
 	}
 	if imageLocal(ctx, cfg.Linux.DockerSocket, ref) {
-		fmt.Fprintf(out, "⚠️  runner image %s cannot be pulled; the copy on this host is used\n", ref)
+		fmt.Fprintf(out, "! runner image %s cannot be pulled; the copy on this host is used\n", ref)
 		return nil
 	}
 	login := fmt.Sprintf("sudo runner-warden --instance %s registry login %s -u <user> --password-stdin", cfg.Instance, host)
 	if host != ghcr {
-		fmt.Fprintf(out, "❌ %s refused the pull of %s: the image is private or does not exist.\n   sign in, then re-run setup:\n   %s\n", host, ref, login)
+		fmt.Fprintf(out, "✗ %s refused the pull of %s: the image is private or does not exist.\n   sign in, then re-run setup:\n   %s\n", host, ref, login)
 		return exitCode(2)
 	}
 	withToken := registryauth.Store{host: {Username: "token", Password: token}}
 	if err := imageAccess(ctx, cfg.Linux.DockerSocket, ref, withToken.PullAuth(ref)); err != nil {
-		fmt.Fprintf(out, "❌ %s refused the pull of %s, with this instance's GitHub token too.\n   give the token package access, as your user: gh auth refresh -h github.com -s read:packages\n   or sign in with another token: %s\n   then re-run setup\n", host, ref, login)
+		fmt.Fprintf(out, "✗ %s refused the pull of %s, with this instance's GitHub token too.\n   give the token package access, as your user: gh auth refresh -h github.com -s read:packages\n   or sign in with another token: %s\n   then re-run setup\n", host, ref, login)
 		return exitCode(2)
 	}
 	fmt.Fprintf(out, "%s is private; this instance's GitHub token can read it.\n", ref)
@@ -197,7 +197,7 @@ func checkImageAccess(ctx context.Context, out io.Writer, in *bufio.Reader, cfg 
 		return exitCode(2)
 	}
 	s.loginHost = host
-	fmt.Fprintf(out, "✅ runner image %s can be pulled with the GitHub token\n", ref)
+	fmt.Fprintf(out, "✓ runner image %s can be pulled with the GitHub token\n", ref)
 	return nil
 }
 
@@ -221,7 +221,7 @@ func (s imageSetup) apply(out io.Writer, cfg *config.Config, token string) error
 			if werr != nil {
 				return werr
 			}
-			fmt.Fprintf(out, "✅ example Dockerfile %s (edit it, then restart the service)\n", s.examplePath)
+			fmt.Fprintf(out, "✓ example Dockerfile %s (edit it, then restart the service)\n", s.examplePath)
 		}
 	}
 	if s.loginHost != "" {
@@ -234,7 +234,7 @@ func (s imageSetup) apply(out io.Writer, cfg *config.Config, token string) error
 		if err := store.Save(path); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "✅ signed in to %s with the GitHub token\n", s.loginHost)
+		fmt.Fprintf(out, "✓ signed in to %s with the GitHub token\n", s.loginHost)
 	}
 	return nil
 }

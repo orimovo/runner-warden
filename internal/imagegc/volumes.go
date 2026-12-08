@@ -48,10 +48,37 @@ type VolumeConfig struct {
 //     started, so nothing a live job made is touched even between two of its
 //     containers
 func (c *Collector) pruneVolumes(ctx context.Context, res *Result) error {
+	vs, err := c.volumeCandidates(ctx)
+	if err != nil {
+		return err
+	}
+	for _, v := range vs {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if c.cfg.Volumes.DryRun {
+			c.log.Info("volume gc would remove volume", "volume", v.name, "created", v.created)
+			res.Volumes = append(res.Volumes, v.name)
+			continue
+		}
+		if err := c.cfg.Docker.VolumeRemove(ctx, v.name, false); err != nil {
+			// In use after all (a container took it since the listing): leave it.
+			c.log.Info("volume gc kept volume", "volume", v.name, "error", err.Error())
+			res.VolumesFailed++
+			continue
+		}
+		c.log.Info("volume gc removed volume", "volume", v.name, "created", v.created)
+		res.Volumes = append(res.Volumes, v.name)
+	}
+	return nil
+}
+
+// volumeCandidates lists the volumes a pass may remove, by the rules above.
+func (c *Collector) volumeCandidates(ctx context.Context) ([]volCandidate, error) {
 	now := c.cfg.Now()
 	conts, err := c.cfg.Docker.ContainerList(ctx, container.ListOptions{All: true})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	cutoff := now.Add(-c.cfg.Volumes.MinAge)
 	attached := map[string]bool{}
@@ -69,8 +96,9 @@ func (c *Collector) pruneVolumes(ctx context.Context, res *Result) error {
 	}
 	vs, err := c.cfg.Docker.VolumeList(ctx, volume.ListOptions{Filters: filters.NewArgs(filters.Arg("dangling", "true"))})
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var out []volCandidate
 	for _, v := range vs.Volumes {
 		if v == nil || attached[v.Name] || v.Driver != "local" || len(v.Options) > 0 || c.keepVolume(v.Name) {
 			continue
@@ -80,24 +108,9 @@ func (c *Collector) pruneVolumes(ctx context.Context, res *Result) error {
 		if err != nil || !created.Before(cutoff) {
 			continue
 		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if c.cfg.Volumes.DryRun {
-			c.log.Info("volume gc would remove volume", "volume", v.Name, "created", created)
-			res.Volumes = append(res.Volumes, v.Name)
-			continue
-		}
-		if err := c.cfg.Docker.VolumeRemove(ctx, v.Name, false); err != nil {
-			// In use after all (a container took it since the listing): leave it.
-			c.log.Info("volume gc kept volume", "volume", v.Name, "error", err.Error())
-			res.VolumesFailed++
-			continue
-		}
-		c.log.Info("volume gc removed volume", "volume", v.Name, "created", created)
-		res.Volumes = append(res.Volumes, v.Name)
+		out = append(out, volCandidate{name: v.Name, created: created})
 	}
-	return nil
+	return out, nil
 }
 
 func (c *Collector) keepVolume(name string) bool {

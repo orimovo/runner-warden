@@ -29,6 +29,8 @@ const (
 	PathDrain        = "/v1/drain"
 	PathKillFmt      = "/v1/runners/%s/kill"
 	PathMacCleanup   = "/v1/macos/cleanup"
+	PathUpdate       = "/v1/update"
+	PathCleanup      = "/v1/cleanup"
 )
 
 // HookSocketName is the socket file inside a runner's hook directory.
@@ -49,6 +51,42 @@ type Handlers struct {
 	Drain         func(on bool) error
 	Kill          func(ctx context.Context, runner string) error
 	MacCleanup    func(ctx context.Context, req MacCleanupRequest) MacCleanupResponse
+	Update        func(ctx context.Context, req UpdateRequest) UpdateResponse
+	Cleanup       func(ctx context.Context, req CleanupRequest) CleanupResponse
+}
+
+// CleanupRequest is the body of POST /v1/cleanup. A dry run lists every
+// host's items; a run carries out the items named in Items, as
+// "host/id". Items of class confirm also need their name in Delete: the
+// API never deletes one the person did not name.
+type CleanupRequest struct {
+	Host        string   `json:"host,omitempty"` // "" for every host
+	DryRun      bool     `json:"dry_run,omitempty"`
+	Items       []string `json:"items,omitempty"`
+	Delete      []string `json:"delete,omitempty"`
+	WaitSeconds int      `json:"wait_seconds,omitempty"` // how long a busy host may be waited for
+}
+
+// CleanupResponse is each host's plan or outcome.
+type CleanupResponse struct {
+	Hosts []core.CleanupHost `json:"hosts,omitempty"`
+	Error string             `json:"error,omitempty"`
+}
+
+// UpdateRequest is the body of POST /v1/update: install a release of
+// runner-warden as the service (root), so people in control_group update
+// without sudo. Only releases of the official repository, verified as
+// `runner-warden update` verifies them, can be installed this way.
+type UpdateRequest struct {
+	Version          string `json:"version"` // e.g. v0.18.0; required
+	RequireSignature bool   `json:"require_signature,omitempty"`
+}
+
+// UpdateResponse names the transient systemd unit running the update; it
+// outlives the service's own restart.
+type UpdateResponse struct {
+	Unit  string `json:"unit,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 // MacCleanupRequest is the body of POST /v1/macos/cleanup.
@@ -109,6 +147,28 @@ func NewControlServer(h Handlers) *http.Server {
 			return
 		}
 		reply(w, h.MacCleanup(r.Context(), req), nil)
+	})
+	mux.HandleFunc("POST "+PathCleanup, func(w http.ResponseWriter, r *http.Request) {
+		var req CleanupRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		if h.Cleanup == nil {
+			http.Error(w, "not implemented", http.StatusNotImplemented)
+			return
+		}
+		reply(w, h.Cleanup(r.Context(), req), nil)
+	})
+	mux.HandleFunc("POST "+PathUpdate, func(w http.ResponseWriter, r *http.Request) {
+		var req UpdateRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		if h.Update == nil {
+			http.Error(w, "not implemented", http.StatusNotImplemented)
+			return
+		}
+		reply(w, h.Update(r.Context(), req), nil)
 	})
 	mux.HandleFunc("POST /v1/runners/{name}/kill", func(w http.ResponseWriter, r *http.Request) {
 		if h.Kill == nil {

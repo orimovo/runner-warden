@@ -46,12 +46,12 @@ func failed(rs []checkResult) bool {
 func printChecks(w io.Writer, rs []checkResult) {
 	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
 	for _, r := range rs {
-		mark := "✅"
+		mark := "✓"
 		switch r.Level {
 		case warn:
-			mark = "⚠️ "
+			mark = "!"
 		case fail:
-			mark = "❌"
+			mark = "✗"
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\n", mark, r.Name, r.Detail)
 	}
