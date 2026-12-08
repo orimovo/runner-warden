@@ -334,7 +334,7 @@ func TestRepoPins(t *testing.T) {
 	}
 	file := filepath.Join(home, "rw/main/tool-pins/acme__app")
 	run(h.pinScript(&core.ToolPins{Repo: "acme/app", Patterns: []string{"flutter/isolink-*", "bad;rm", "cocoapods"}}))
-	b, err := os.ReadFile(file)
+	b, err := os.ReadFile(file) //nolint:gosec // a path under the test's temp dir
 	if err != nil || string(b) != "flutter/isolink-*\ncocoapods\n" {
 		t.Fatalf("%q %v", b, err)
 	}
