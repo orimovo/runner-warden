@@ -3,6 +3,8 @@ package gh
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -213,5 +215,22 @@ func TestSetCapacityClampsAndSticks(t *testing.T) {
 	l.SetCapacity(8)
 	if l.capacity.Load() != 8 {
 		t.Fatal("capacity not stored")
+	}
+}
+
+func TestQuietPollsDemotesOnlyThePollLine(t *testing.T) {
+	var b strings.Builder
+	h := slog.NewTextHandler(&b, &slog.HandlerOptions{Level: slog.LevelInfo})
+	log := slog.New(quietPolls{h}).With("scaleSet", 1)
+	log.Info(pollMessage, "lastMessageID", 7)
+	log.Info("job started")
+	if out := b.String(); strings.Contains(out, pollMessage) || !strings.Contains(out, "job started") || !strings.Contains(out, "scaleSet=1") {
+		t.Fatalf("%q", out)
+	}
+	b.Reset()
+	dbg := slog.New(quietPolls{slog.NewTextHandler(&b, &slog.HandlerOptions{Level: slog.LevelDebug})})
+	dbg.Info(pollMessage)
+	if !strings.Contains(b.String(), "level=DEBUG") {
+		t.Fatalf("debug logging keeps it, at debug: %q", b.String())
 	}
 }

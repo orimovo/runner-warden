@@ -300,6 +300,7 @@ func renderStatus(out io.Writer, rep daemon.StatusReport) {
 // renderMacDisks shows each Mac's guest and host free space separately, its
 // tool cache against the budget, and VMs left for a person to delete.
 func renderMacDisks(out io.Writer, ds []core.HostDisk) {
+	shown := map[string]string{} // machine -> host its unused VMs were listed under
 	for _, d := range ds {
 		if d.CheckedAt.IsZero() && d.ToolCache < 0 && len(d.Unused) == 0 {
 			continue
@@ -344,7 +345,10 @@ func renderMacDisks(out io.Writer, ds []core.HostDisk) {
 		if d.Abandoned > 0 {
 			fmt.Fprintf(out, "  %d abandoned runner dir(s) removed since start\n", d.Abandoned)
 		}
-		if len(d.Unused) > 0 {
+		if first, ok := shown[d.Machine]; ok && d.Machine != "" && len(d.Unused) > 0 {
+			fmt.Fprintf(out, "  same Mac as %s: its unused VMs are listed there\n", first)
+		} else if len(d.Unused) > 0 {
+			shown[d.Machine] = d.Host
 			fmt.Fprintln(out, "  not used by runner-warden (delete by hand with tart delete if no longer needed):")
 			w := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
 			for _, v := range d.Unused {

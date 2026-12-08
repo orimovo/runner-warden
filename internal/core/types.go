@@ -172,6 +172,7 @@ type TartVM struct {
 // host filesystem holding the VM are separate, so each is reported.
 type HostDisk struct {
 	Host         string        `json:"host"`
+	Machine      string        `json:"machine,omitempty"` // hosts on one Mac share it
 	CheckedAt    time.Time     `json:"checked_at"`
 	GuestFree    int64         `json:"guest_free"` // -1 unknown
 	GuestSize    int64         `json:"guest_size"`

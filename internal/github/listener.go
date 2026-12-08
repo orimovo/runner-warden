@@ -184,7 +184,7 @@ func (l *Listener) runSession(ctx context.Context) error {
 	inner, err := listener.New(sess, listener.Config{
 		ScaleSetID: l.ssID,
 		MaxRunners: int(l.capacity.Load()),
-		Logger:     l.log,
+		Logger:     slog.New(quietPolls{l.log.Handler()}),
 	})
 	if err != nil {
 		return err
@@ -278,3 +278,25 @@ func (l *Listener) job(b scaleset.JobMessageBase) core.Job {
 		ScaleSet:    l.key,
 	}
 }
+
+// pollMessage is what the scale-set listener logs at info on every long poll:
+// three quarters of a busy instance's log.
+const pollMessage = "Getting next message"
+
+// quietPolls logs the listener's per-poll line at debug; the rest passes as is.
+type quietPolls struct{ slog.Handler }
+
+func (q quietPolls) Handle(ctx context.Context, r slog.Record) error {
+	if r.Level == slog.LevelInfo && r.Message == pollMessage {
+		if !q.Handler.Enabled(ctx, slog.LevelDebug) {
+			return nil
+		}
+		r.Level = slog.LevelDebug
+	}
+	return q.Handler.Handle(ctx, r)
+}
+
+func (q quietPolls) WithAttrs(as []slog.Attr) slog.Handler {
+	return quietPolls{q.Handler.WithAttrs(as)}
+}
+func (q quietPolls) WithGroup(n string) slog.Handler { return quietPolls{q.Handler.WithGroup(n)} }

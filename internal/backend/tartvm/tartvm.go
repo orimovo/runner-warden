@@ -47,6 +47,11 @@ type Config struct {
 	Now           func() time.Time
 	Log           *slog.Logger
 
+	// Machine names the Mac (its address), shared by hosts that are VMs on
+	// one Mac; SiblingVMs are those other hosts' VMs, which are in use.
+	Machine    string
+	SiblingVMs []string
+
 	// Disk keeps the guest's tool cache in budget and checks free space;
 	// the zero value keeps every tool and checks nothing.
 	Disk DiskPolicy
@@ -93,7 +98,7 @@ func New(cfg Config) *Host {
 	}
 	return &Host{cfg: cfg, log: cfg.Log, version: strings.TrimPrefix(cfg.RunnerVersion, "v"),
 		active: map[string]bool{}, reported: map[string]bool{},
-		disk: core.HostDisk{Host: cfg.Name, GuestFree: -1, HostFree: -1, ToolCache: -1,
+		disk: core.HostDisk{Host: cfg.Name, Machine: cfg.Machine, GuestFree: -1, HostFree: -1, ToolCache: -1,
 			MinGuestFree: cfg.Disk.MinGuestFree, MinHostFree: cfg.Disk.MinHostFree,
 			ToolCacheMax: cfg.Disk.ToolCacheMax, ToolTarget: cfg.Disk.ToolCacheTarget}}
 }

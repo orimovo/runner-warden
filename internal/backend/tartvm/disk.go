@@ -532,7 +532,7 @@ func (h *Host) listUnusedVMs(ctx context.Context) {
 		h.log.Debug("tart list failed", "host", h.cfg.Name, "error", fmt.Sprint(err, " ", tail(errs)))
 		return
 	}
-	unused, err := unusedVMs(out, h.cfg.VM)
+	unused, err := unusedVMs(out, append([]string{h.cfg.VM}, h.cfg.SiblingVMs...))
 	if err != nil {
 		h.log.Debug("tart list unreadable", "host", h.cfg.Name, "error", err.Error())
 		return
@@ -550,14 +550,26 @@ func (h *Host) listUnusedVMs(ctx context.Context) {
 	}
 }
 
-func unusedVMs(out, ours string) ([]core.TartVM, error) {
+func unusedVMs(out string, ours []string) ([]core.TartVM, error) {
 	var es []tartEntry
 	if err := json.Unmarshal([]byte(out), &es); err != nil {
 		return nil, err
 	}
+	// tart lists a pulled image under its tag and again under its digest; the
+	// tag is a link to the digest's files, so a pair of the same repository
+	// and size is one image.
+	tagged := map[string]bool{}
+	for _, e := range es {
+		if repo, ok := ociRepo(e.Name); ok && !strings.Contains(e.Name, "@") {
+			tagged[repo+"|"+sizeKey(e.Size)] = true
+		}
+	}
 	var vs []core.TartVM
 	for _, e := range es {
-		if e.Name == ours || e.Running {
+		if slices.Contains(ours, e.Name) || e.Running {
+			continue
+		}
+		if repo, ok := ociRepo(e.Name); ok && strings.Contains(e.Name, "@") && tagged[repo+"|"+sizeKey(e.Size)] {
 			continue
 		}
 		v := core.TartVM{Name: e.Name, Source: e.Source, State: e.State}
@@ -573,6 +585,26 @@ func unusedVMs(out, ours string) ([]core.TartVM, error) {
 	}
 	slices.SortFunc(vs, func(a, b core.TartVM) int { return cmp.Compare(b.Bytes, a.Bytes) })
 	return vs, nil
+}
+
+// ociRepo is an image name's repository: "ghcr.io/a/b" for "ghcr.io/a/b:tag"
+// or "ghcr.io/a/b@sha256:…"; ok is false for a local VM's name.
+func ociRepo(name string) (string, bool) {
+	if i := strings.Index(name, "@"); i > 0 {
+		return name[:i], true
+	}
+	slash := strings.LastIndex(name, "/")
+	if i := strings.LastIndex(name, ":"); i > slash && slash > 0 {
+		return name[:i], true
+	}
+	return "", false
+}
+
+func sizeKey(f *float64) string {
+	if f == nil {
+		return "-"
+	}
+	return strconv.FormatFloat(*f, 'f', -1, 64)
 }
 
 // CleanupNow runs the idle cleanup on request, as a low-disk check would:

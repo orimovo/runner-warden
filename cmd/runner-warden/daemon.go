@@ -231,7 +231,8 @@ func newMacHosts(cfg *config.Config, hostID string, log *slog.Logger) (*hostpool
 				Addr: h.SSHAddr(), User: h.SSHUser, Signer: signer,
 				KnownHosts: filepath.Join(cfg.StateDir, "macos", h.Name, "known_hosts"),
 			}),
-			Log: log.With("backend", "macos"),
+			Log:     log.With("backend", "macos"),
+			Machine: h.SSHAddr(), SiblingVMs: siblingVMs(cfg.MacOS.Hosts, h),
 			Disk: tartvm.DiskPolicy{
 				ToolCacheMax: int64(h.ToolCacheMax), ToolCacheTarget: int64(h.ToolCacheTarget), Pinned: h.ToolCachePinned,
 				MinGuestFree: int64(h.MinGuestFree), MinHostFree: int64(h.MinHostFree),
@@ -239,4 +240,15 @@ func newMacHosts(cfg *config.Config, hostID string, log *slog.Logger) (*hostpool
 		}))
 	}
 	return hostpool.NewPool(nil, core.Caps{OS: core.MacOS}, hosts, log.With("backend", "macos")), nil
+}
+
+// siblingVMs are the VMs of the other [[macos.host]] entries on h's Mac.
+func siblingVMs(hosts []config.MacHost, h config.MacHost) []string {
+	var vms []string
+	for _, o := range hosts {
+		if o.Name != h.Name && o.SSHAddr() == h.SSHAddr() {
+			vms = append(vms, o.VM)
+		}
+	}
+	return vms
 }
