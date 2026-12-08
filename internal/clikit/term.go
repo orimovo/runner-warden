@@ -1,4 +1,4 @@
-// Code synced from orimovo/standards@fab479bca7a4 cli/go/clikit by cli/sync.sh. DO NOT EDIT.
+// Code synced from orimovo/standards@e45ccd948393 cli/go/clikit by cli/sync.sh. DO NOT EDIT.
 
 package clikit
 

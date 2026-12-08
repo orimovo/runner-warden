@@ -1,4 +1,4 @@
-// Code synced from orimovo/standards@fab479bca7a4 cli/go/clikit by cli/sync.sh. DO NOT EDIT.
+// Code synced from orimovo/standards@e45ccd948393 cli/go/clikit by cli/sync.sh. DO NOT EDIT.
 
 package clikit
 
@@ -77,8 +77,9 @@ type Item struct {
 	Command string
 }
 
-// Select shows a menu and returns the chosen item's index. Keys: arrows or
-// j/k move, Enter picks, digits jump, / filters, q or Esc quits.
+// Select shows a menu inline and returns the chosen item's index. Keys:
+// arrows or j/k move, Enter picks, digits jump, / filters, q or Esc quits.
+// A full-screen program uses Screen.Menu instead.
 func Select(p Profile, title string, items []Item) (int, error) {
 	if !p.Interactive {
 		return -1, ErrNotInteractive
@@ -92,53 +93,13 @@ func Select(p Profile, title string, items []Item) (int, error) {
 	fmt.Fprint(p.Out, "\x1b[?25l")
 	defer fmt.Fprint(p.Out, "\x1b[?25h")
 
-	cur, filter, filtering, drawn := 0, "", false, 0
-	visible := func() []int {
-		var v []int
-		for i, it := range items {
-			if filter == "" || strings.Contains(strings.ToLower(it.Label+" "+it.Hint), strings.ToLower(filter)) {
-				v = append(v, i)
-			}
-		}
-		return v
-	}
+	m := &menu{p: p, title: title, items: items}
+	drawn := 0
 	draw := func() {
 		if drawn > 0 {
 			fmt.Fprintf(p.Out, "\x1b[%dA", drawn)
 		}
-		var lines []string
-		lines = append(lines, "  "+title, "")
-		v := visible()
-		if cur >= len(v) {
-			cur = max(len(v)-1, 0)
-		}
-		lw := 0
-		for _, it := range items {
-			lw = max(lw, len(it.Label))
-		}
-		for j, i := range v {
-			it := items[i]
-			row := " " + pad(it.Label, lw+3) + p.Paint(Palette.Muted, it.Hint) + " "
-			if j == cur {
-				lines = append(lines, "  "+p.Mark("pick")+p.Highlight(" "+pad(it.Label, lw+3)+it.Hint+" "))
-			} else {
-				lines = append(lines, "   "+row)
-			}
-		}
-		if len(v) == 0 {
-			lines = append(lines, "   "+p.Paint(Palette.Muted, "nothing matches"))
-		}
-		lines = append(lines, "")
-		foot := "↑↓ move   enter open   / filter   q quit"
-		if !p.Unicode {
-			foot = "up/down move   enter open   / filter   q quit"
-		}
-		if filtering {
-			foot = "filter: " + filter + "_   enter keep   esc clear"
-		} else if len(v) > 0 && items[v[cur]].Command != "" {
-			foot += "   " + p.Paint(Palette.Accent, items[v[cur]].Command)
-		}
-		lines = append(lines, "  "+p.Paint(Palette.Muted, foot))
+		lines := append(m.lines(0), "", "  "+m.footer())
 		for i, l := range lines {
 			fmt.Fprint(p.Out, "\r\x1b[2K"+l)
 			if i < len(lines)-1 {
@@ -149,58 +110,136 @@ func Select(p Profile, title string, items []Item) (int, error) {
 		fmt.Fprint(p.Out, "\x1b[J")
 		drawn = len(lines) - 1
 	}
-	finish := func() { fmt.Fprint(p.Out, "\r\n") }
-
 	buf := make([]byte, 8)
 	draw()
 	for {
 		n, err := p.In.Read(buf)
 		if err != nil || n == 0 {
-			finish()
+			fmt.Fprint(p.Out, "\r\n")
 			return -1, ErrCancelled
 		}
-		k := string(buf[:n])
-		v := visible()
-		if filtering {
-			switch {
-			case k == "\r" || k == "\n":
-				filtering = false
-			case k == "\x1b":
-				filtering, filter = false, ""
-			case k == "\x7f" || k == "\b":
-				if filter != "" {
-					filter = filter[:len(filter)-1]
+		for in := string(buf[:n]); in != ""; {
+			var k string
+			k, in = splitKey(in)
+			if pick, done := m.key(k); done {
+				fmt.Fprint(p.Out, "\r\n")
+				if pick < 0 {
+					return -1, ErrCancelled
 				}
-			case k == "\x03":
-				finish()
-				return -1, ErrCancelled
-			case len(k) == 1 && k[0] >= ' ':
-				filter += k
-				cur = 0
-			}
-			draw()
-			continue
-		}
-		switch k {
-		case "\x1b[A", "k":
-			cur = (cur - 1 + len(v)) % max(len(v), 1)
-		case "\x1b[B", "j":
-			cur = (cur + 1) % max(len(v), 1)
-		case "\r", "\n":
-			if len(v) > 0 {
-				finish()
-				return v[cur], nil
-			}
-		case "/":
-			filtering = true
-		case "q", "\x1b", "\x03":
-			finish()
-			return -1, ErrCancelled
-		default:
-			if len(k) == 1 && k[0] >= '1' && k[0] <= '9' && int(k[0]-'1') < len(v) {
-				cur = int(k[0] - '1')
+				return pick, nil
 			}
 		}
 		draw()
 	}
+}
+
+// menu is Select's and Screen.Menu's state: the cursor, the filter, and
+// what each key does.
+type menu struct {
+	p         Profile
+	title     string
+	items     []Item
+	cur       int
+	filter    string
+	filtering bool
+}
+
+func (m *menu) visible() []int {
+	var v []int
+	for i, it := range m.items {
+		if m.filter == "" || strings.Contains(strings.ToLower(it.Label+" "+it.Hint), strings.ToLower(m.filter)) {
+			v = append(v, i)
+		}
+	}
+	return v
+}
+
+// lines is the title and the rows. With maxRows > 0 only that many rows
+// show, scrolled to keep the cursor in view.
+func (m *menu) lines(maxRows int) []string {
+	p := m.p
+	lines := []string{"  " + m.title, ""}
+	v := m.visible()
+	if m.cur >= len(v) {
+		m.cur = max(len(v)-1, 0)
+	}
+	lw := 0
+	for _, it := range m.items {
+		lw = max(lw, len(it.Label))
+	}
+	first, last := 0, len(v)
+	if maxRows > 0 && len(v) > maxRows {
+		first = min(max(m.cur-maxRows/2, 0), len(v)-maxRows)
+		last = first + maxRows
+	}
+	for j := first; j < last; j++ {
+		it := m.items[v[j]]
+		if j == m.cur {
+			lines = append(lines, "  "+p.Mark("pick")+p.Highlight(" "+pad(it.Label, lw+3)+it.Hint+" "))
+		} else {
+			lines = append(lines, "    "+pad(it.Label, lw+3)+p.Paint(Palette.Muted, it.Hint)+" ")
+		}
+	}
+	if len(v) == 0 {
+		lines = append(lines, "   "+p.Paint(Palette.Muted, "nothing matches"))
+	}
+	return lines
+}
+
+func (m *menu) footer() string {
+	p := m.p
+	foot := "↑↓ move   enter open   / filter   q quit"
+	if !p.Unicode {
+		foot = "up/down move   enter open   / filter   q quit"
+	}
+	v := m.visible()
+	if m.filtering {
+		foot = "filter: " + m.filter + "_   enter keep   esc clear"
+	} else if len(v) > 0 && m.cur < len(v) && m.items[v[m.cur]].Command != "" {
+		return p.Paint(Palette.Muted, foot) + "   " + p.Paint(Palette.Accent, m.items[v[m.cur]].Command)
+	}
+	return p.Paint(Palette.Muted, foot)
+}
+
+// key applies one key. done is true when the menu is over: pick is the
+// chosen item, or -1 when the person quit.
+func (m *menu) key(k string) (pick int, done bool) {
+	v := m.visible()
+	if m.filtering {
+		switch {
+		case k == "\r" || k == "\n":
+			m.filtering = false
+		case k == "\x1b":
+			m.filtering, m.filter = false, ""
+		case k == "\x7f" || k == "\b":
+			if m.filter != "" {
+				m.filter = m.filter[:len(m.filter)-1]
+			}
+		case k == "\x03":
+			return -1, true
+		case len(k) == 1 && k[0] >= ' ':
+			m.filter += k
+			m.cur = 0
+		}
+		return 0, false
+	}
+	switch k {
+	case "\x1b[A", "\x1bOA", "k":
+		m.cur = (m.cur - 1 + len(v)) % max(len(v), 1)
+	case "\x1b[B", "\x1bOB", "j":
+		m.cur = (m.cur + 1) % max(len(v), 1)
+	case "\r", "\n":
+		if len(v) > 0 {
+			return v[m.cur], true
+		}
+	case "/":
+		m.filtering = true
+	case "q", "\x1b", "\x03":
+		return -1, true
+	default:
+		if len(k) == 1 && k[0] >= '1' && k[0] <= '9' && int(k[0]-'1') < len(v) {
+			m.cur = int(k[0] - '1')
+		}
+	}
+	return 0, false
 }
