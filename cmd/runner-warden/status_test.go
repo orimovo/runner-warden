@@ -141,15 +141,28 @@ func TestRenderStatusShowsMacDisks(t *testing.T) {
 
 func TestRenderCleanup(t *testing.T) {
 	var b bytes.Buffer
-	renderCleanup(&b, core.HostCleanup{Host: "mac", DryRun: true,
+	renderCleanup(&b, cleanupView{HostCleanup: core.HostCleanup{Host: "mac", DryRun: true,
 		Before: core.HostDisk{CheckedAt: time.Now(), GuestFree: 3 << 30, HostFree: 80 << 30, ToolCache: 12 << 30},
 		After:  core.HostDisk{CheckedAt: time.Now(), GuestFree: 3 << 30, HostFree: 80 << 30, ToolCache: 12 << 30},
-		Tools:  []core.ToolVersion{{Name: "flutter/3.19.6-stable", Bytes: 4 << 30, LastUsed: time.Now()}}})
-	renderCleanup(&b, core.HostCleanup{Host: "mac2", Error: "a job is running on it"})
+		Tools:  []core.ToolVersion{{Name: "flutter/3.19.6-stable", Bytes: 4 << 30, LastUsed: time.Now()}}}})
+	renderCleanup(&b, cleanupView{HostCleanup: core.HostCleanup{Host: "mac2", Error: "a job is running on it"}})
 	out := b.String()
 	for _, want := range []string{"guest disk free  3GiB -> 3GiB", "host disk free   80GiB -> 80GiB", "would remove tool flutter/3.19.6-stable", "would clear", "mac2:\n  not run: a job is running"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)
 		}
+	}
+}
+
+func TestMacDisksListUnusedVMsOncePerMac(t *testing.T) {
+	vm := []core.TartVM{{Name: "runner-base", Source: "local", State: "stopped", Bytes: 1 << 30}}
+	var b bytes.Buffer
+	renderMacDisks(&b, []core.HostDisk{
+		{Host: "kyle-mac", Machine: "mac:22", CheckedAt: time.Now(), ToolCache: -1, Unused: vm},
+		{Host: "mac-kscript", Machine: "mac:22", CheckedAt: time.Now(), ToolCache: -1, Unused: vm},
+	})
+	out := b.String()
+	if strings.Count(out, "runner-base") != 1 || !strings.Contains(out, "same Mac as kyle-mac") {
+		t.Fatalf("%s", out)
 	}
 }

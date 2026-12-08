@@ -44,7 +44,14 @@ func macCmd() *cobra.Command {
 				return fmt.Errorf("%s", resp.Error)
 			}
 			failed := false
-			for _, h := range resp.Hosts {
+			shown := map[string]string{}
+			for _, hc := range resp.Hosts {
+				h := cleanupView{HostCleanup: hc}
+				if first, ok := shown[h.After.Machine]; ok && h.After.Machine != "" {
+					h.After.Unused, h.SameMacAs = nil, first
+				} else {
+					shown[h.After.Machine] = h.Host
+				}
 				renderCleanup(cmd.OutOrStdout(), h)
 				failed = failed || h.Error != ""
 			}
@@ -60,7 +67,13 @@ func macCmd() *cobra.Command {
 	return c
 }
 
-func renderCleanup(out io.Writer, r core.HostCleanup) {
+// cleanupView is one host's cleanup as printed.
+type cleanupView struct {
+	core.HostCleanup
+	SameMacAs string // its unused VMs were printed under this host
+}
+
+func renderCleanup(out io.Writer, r cleanupView) {
 	verb := "removed"
 	if r.DryRun {
 		verb = "would remove"
@@ -98,6 +111,9 @@ func renderCleanup(out io.Writer, r core.HostCleanup) {
 	}
 	if r.After.Paused != "" {
 		fmt.Fprintf(out, "  STILL PAUSED: %s\n", r.After.Paused)
+	}
+	if r.SameMacAs != "" {
+		fmt.Fprintf(out, "  same Mac as %s: its unused VMs are listed there\n", r.SameMacAs)
 	}
 	for _, v := range r.After.Unused {
 		fmt.Fprintf(out, "  not used (delete by hand if no longer needed): %s %s %s, %s\n", v.Name, v.Source, v.State, size(v.Bytes))

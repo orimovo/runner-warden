@@ -378,3 +378,28 @@ func TestStartRecordsRepoPins(t *testing.T) {
 		t.Fatalf("start script lacks the pins:\n%s", last)
 	}
 }
+
+// tart lists a pulled image by tag and by digest; it is one image. VMs of
+// other hosts on the same Mac are in use, running or not.
+func TestUnusedVMsCountsEachImageOnce(t *testing.T) {
+	out := `[
+	 {"Source":"local","Name":"runner-xcode","Size":60,"Running":true,"State":"running"},
+	 {"Source":"local","Name":"runner-kscript","Size":40,"Running":false,"State":"stopped"},
+	 {"Source":"local","Name":"runner-base","Size":36,"Running":false,"State":"stopped"},
+	 {"Source":"OCI","Name":"ghcr.io/cirruslabs/macos-tahoe-xcode:latest","Size":83,"Running":false,"State":"stopped"},
+	 {"Source":"OCI","Name":"ghcr.io/cirruslabs/macos-tahoe-xcode@sha256:f831","Size":83,"Running":false,"State":"stopped"},
+	 {"Source":"OCI","Name":"ghcr.io/cirruslabs/macos-tahoe-base@sha256:4aaa","Size":32,"Running":false,"State":"stopped"},
+	 {"Source":"OCI","Name":"ghcr.io/cirruslabs/macos-tahoe-base:old","Size":30,"Running":false,"State":"stopped"}]`
+	vs, err := unusedVMs(out, []string{"runner-xcode", "runner-kscript"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, v := range vs {
+		names = append(names, v.Name)
+	}
+	want := []string{"ghcr.io/cirruslabs/macos-tahoe-xcode:latest", "runner-base", "ghcr.io/cirruslabs/macos-tahoe-base@sha256:4aaa", "ghcr.io/cirruslabs/macos-tahoe-base:old"}
+	if !slices.Equal(names, want) {
+		t.Fatalf("%v", names)
+	}
+}
