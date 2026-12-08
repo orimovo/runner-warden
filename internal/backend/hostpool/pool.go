@@ -110,6 +110,34 @@ func (p *Pool) IsUp(name string) bool {
 	return !ok || a.Accepting()
 }
 
+// cleaner is a member that can run its idle cleanup on request.
+type cleaner interface {
+	CleanupNow(ctx context.Context, dry bool, wait time.Duration) core.HostCleanup
+}
+
+// CleanupNow runs the cleanup on host, or on every host that supports it when
+// host is "". An unknown host is an error.
+func (p *Pool) CleanupNow(ctx context.Context, host string, dry bool, wait time.Duration) ([]core.HostCleanup, error) {
+	var out []core.HostCleanup
+	for _, n := range p.order {
+		if host != "" && n != host {
+			continue
+		}
+		c, ok := p.hosts[n].(cleaner)
+		if !ok {
+			if host != "" {
+				return nil, fmt.Errorf("host %q has no disk cleanup", host)
+			}
+			continue
+		}
+		out = append(out, c.CleanupNow(ctx, dry, wait))
+	}
+	if host != "" && len(out) == 0 {
+		return nil, fmt.Errorf("unknown host %q", host)
+	}
+	return out, nil
+}
+
 // diskReporter is a member that tracks its disk.
 type diskReporter interface{ Disk() core.HostDisk }
 

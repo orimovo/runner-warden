@@ -625,6 +625,7 @@ func (d *Daemon) handlers() hookapi.Handlers {
 			d.log.Info("drain changed", "draining", on)
 			return nil
 		},
+		MacCleanup: d.macCleanup,
 		Kill: func(ctx context.Context, name string) error {
 			d.mu.Lock()
 			rr := d.runners[name]
@@ -767,4 +768,23 @@ func cpuRate(cpuSeconds, secs float64) int64 {
 		return 0
 	}
 	return int64(cpuSeconds / secs * 1000)
+}
+
+// macCleaner is the macOS backend's on-request cleanup.
+type macCleaner interface {
+	CleanupNow(ctx context.Context, host string, dry bool, wait time.Duration) ([]core.HostCleanup, error)
+}
+
+// macCleanup runs `runner-warden mac cleanup`.
+func (d *Daemon) macCleanup(ctx context.Context, req hookapi.MacCleanupRequest) hookapi.MacCleanupResponse {
+	mc, ok := d.backends[core.MacOS].(macCleaner)
+	if !ok {
+		return hookapi.MacCleanupResponse{Error: "no [[macos.host]] is configured"}
+	}
+	d.log.Info("mac cleanup requested", "host", req.Host, "dry_run", req.DryRun)
+	hs, err := mc.CleanupNow(ctx, req.Host, req.DryRun, time.Duration(req.WaitSeconds)*time.Second)
+	if err != nil {
+		return hookapi.MacCleanupResponse{Error: err.Error()}
+	}
+	return hookapi.MacCleanupResponse{Hosts: hs}
 }

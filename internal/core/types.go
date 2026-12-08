@@ -177,3 +177,15 @@ type HostDisk struct {
 	Abandoned    int           `json:"abandoned_removed"` // runner dirs reclaimed since start
 	Unused       []TartVM      `json:"unused_vms,omitempty"`
 }
+
+// HostCleanup is the outcome of a cleanup run on request on one VM host.
+type HostCleanup struct {
+	Host          string        `json:"host"`
+	DryRun        bool          `json:"dry_run,omitempty"`
+	Error         string        `json:"error,omitempty"`
+	Before        HostDisk      `json:"before"`
+	After         HostDisk      `json:"after"`
+	CachesCleared bool          `json:"caches_cleared,omitempty"`
+	Tools         []ToolVersion `json:"tools,omitempty"`     // removed, or would be
+	Abandoned     []string      `json:"abandoned,omitempty"` // runner dirs removed, or would be
+}

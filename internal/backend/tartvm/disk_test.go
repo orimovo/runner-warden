@@ -284,3 +284,36 @@ func TestPinnedPatterns(t *testing.T) {
 		}
 	}
 }
+
+func TestCleanupNowDryRunThenForReal(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	f := &diskMac{fakeMac: fakeMac{guestAt: now, version: "2.400.0"}, guestKB: 50 * gb / 1024, hostKB: 100 * gb / 1024,
+		tools: toolLine("flutter/a", 4, now, now) + toolLine("flutter/b", 4, now.Add(-time.Hour), now.Add(-time.Hour)) +
+			toolLine("flutter/c", 4, now.Add(-2*time.Hour), now.Add(-2*time.Hour)),
+		dirs: "dir\trw-ci-h1-00000004\t9999\t0\n"}
+	h := newDiskHost(t, f, now, DiskPolicy{ToolCacheMax: 20 * gb, ToolCacheTarget: 8 * gb})
+	ctx := context.Background()
+	if r := h.CleanupNow(ctx, false, 0); r.Error != "host is unreachable" {
+		t.Fatalf("%+v", r)
+	}
+	_ = h.Probe(ctx)
+	f.calls, f.removed = nil, nil
+	r := h.CleanupNow(ctx, true, 0)
+	if r.Error != "" || len(r.Tools) != 1 || r.Tools[0].Name != "flutter/c" || len(r.Abandoned) != 1 || r.Before.GuestFree != 50*gb {
+		t.Fatalf("dry run: %+v", r)
+	}
+	for _, c := range f.calls {
+		if strings.Contains(c.stdin, "rm -rf") {
+			t.Fatalf("dry run changed something: %s", c.stdin)
+		}
+	}
+	// Under the 20 GiB budget, but on request the cache still goes to its target.
+	r = h.CleanupNow(ctx, false, 0)
+	if r.Error != "" || !r.CachesCleared || len(f.removed) != 1 || f.removed[0] != "flutter/c" || r.After.ToolCache != 8*gb || len(r.Abandoned) != 1 {
+		t.Fatalf("cleanup: %+v removed=%v", r, f.removed)
+	}
+	_ = h.Adopt(ctx, core.Handle{RunnerName: runner})
+	if r := h.CleanupNow(ctx, false, 0); !strings.Contains(r.Error, "a job is running") {
+		t.Fatalf("must not clean under a running job: %+v", r)
+	}
+}

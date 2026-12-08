@@ -144,7 +144,10 @@ func (h *Host) admit(ctx context.Context) error {
 	if h.cfg.Disk.MinGuestFree <= 0 && h.cfg.Disk.MinHostFree <= 0 {
 		return nil
 	}
-	reason := h.lowSpace(h.measureFree(ctx))
+	f := h.measureFree(ctx)
+	h.log.Info("mac host disk checked before a job", "host", h.cfg.Name,
+		"guest_free", f.guestFree, "host_free", f.hostFree)
+	reason := h.lowSpace(f)
 	if reason != "" && h.idle() {
 		h.log.Info("mac host low on disk before a job; cleaning up", "host", h.cfg.Name, "detail", reason)
 		h.idleCleanup(ctx, true, true)
@@ -252,17 +255,27 @@ func (h *Host) idleCleanup(ctx context.Context, force, rescan bool) {
 // trimTools measures the tool cache and removes the least recently used
 // versions that are not pinned until it is at the target, once it is over
 // the budget (or, with force, whenever it is above the target).
-func (h *Host) trimTools(ctx context.Context, force bool) {
+func (h *Host) trimTools(ctx context.Context, force bool) { _, _ = h.trimToolsDry(ctx, force, false) }
+
+// trimToolsDry is trimTools that, with dry, only says what it would remove.
+// It returns the versions removed (or that would be).
+func (h *Host) trimToolsDry(ctx context.Context, force, dry bool) ([]core.ToolVersion, error) {
 	tools, err := h.scanTools(ctx)
 	if err != nil {
 		h.log.Warn("mac tool cache scan failed", "host", h.cfg.Name, "error", err.Error())
-		return
+		return nil, err
 	}
 	var total int64
 	for _, t := range tools {
 		total += t.Bytes
 	}
 	victims := pickEvictions(tools, total, h.cfg.Disk, force)
+	if dry {
+		h.stateMu.Lock()
+		h.disk.ToolCache, h.disk.Tools = total, tools
+		h.stateMu.Unlock()
+		return victims, nil
+	}
 	var gone []core.ToolVersion
 	if len(victims) > 0 {
 		var sb strings.Builder
@@ -301,6 +314,7 @@ func (h *Host) trimTools(ctx context.Context, force bool) {
 	} else if total <= h.cfg.Disk.ToolCacheMax {
 		delete(h.reported, "over")
 	}
+	return gone, err
 }
 
 // safeTool is a tool/version name that is safe in a double-quoted shell word.
@@ -378,7 +392,11 @@ func parseTools(out string, pins []string) []core.ToolVersion {
 // reconcile retries cleanup of runner dirs that no active runner owns, whose
 // launchd job and processes are gone, and that are older than the grace
 // period: left by a failed cleanup or a restart. maint is held.
-func (h *Host) reconcile(ctx context.Context) {
+func (h *Host) reconcile(ctx context.Context) { h.reconcileDirs(ctx, false) }
+
+// reconcileDirs removes the abandoned runner dirs (with dry, only lists them)
+// and returns their names.
+func (h *Host) reconcileDirs(ctx context.Context, dry bool) []string {
 	out, err := h.guest(ctx, `cd `+h.base()+`/runners 2>/dev/null || exit 0
 now=$(date +%s); P=$(ps -A -o command= 2>/dev/null)
 for d in *; do [ -d "$d" ] || continue
@@ -388,24 +406,31 @@ for d in *; do [ -d "$d" ] || continue
 done; true`)
 	if err != nil {
 		h.log.Debug("mac runner reconcile failed", "host", h.cfg.Name, "error", err.Error())
-		return
+		return nil
 	}
 	grace := h.cfg.Disk.AbandonGrace
 	if grace <= 0 {
 		grace = defaultAbandonGrace
 	}
+	var done []string
 	for _, name := range abandoned(out, grace, h.valid, func(n string) bool {
 		h.stateMu.Lock()
 		defer h.stateMu.Unlock()
 		return h.active[n]
 	}) {
+		if dry {
+			done = append(done, name)
+			continue
+		}
 		if err := h.cleanup(ctx, name); err != nil {
 			h.log.Warn("removing abandoned mac runner dir failed; retrying later", "host", h.cfg.Name, "runner", name, "error", err.Error())
 			continue
 		}
 		h.log.Info("removed abandoned mac runner dir", "host", h.cfg.Name, "runner", name)
 		h.update(func(d *core.HostDisk) { d.Abandoned++ })
+		done = append(done, name)
 	}
+	return done
 }
 
 // abandoned picks the dirs in reconcile's output that are safe to remove.
@@ -484,4 +509,65 @@ func unusedVMs(out, ours string) ([]core.TartVM, error) {
 	}
 	slices.SortFunc(vs, func(a, b core.TartVM) int { return cmp.Compare(b.Bytes, a.Bytes) })
 	return vs, nil
+}
+
+// CleanupNow runs the idle cleanup on request, as a low-disk check would:
+// it holds the slot, clears the guest's rebuildable caches, removes abandoned
+// runner dirs, trims the tool cache to its target, refreshes the unused VMs
+// and checks free space before and after. With dry it changes nothing and
+// reports what it would remove. A running job makes it wait until wait has
+// passed, then give up.
+func (h *Host) CleanupNow(ctx context.Context, dry bool, wait time.Duration) core.HostCleanup {
+	r := core.HostCleanup{Host: h.cfg.Name, DryRun: dry}
+	if !h.Up() {
+		r.Error = "host is unreachable"
+		return r
+	}
+	deadline := h.cfg.Now().Add(wait)
+	for {
+		h.maint.Lock()
+		if h.idle() {
+			break
+		}
+		h.maint.Unlock()
+		if !h.cfg.Now().Before(deadline) {
+			r.Error = "a job is running on it; try again when it finishes, or pass --wait"
+			return r
+		}
+		select {
+		case <-ctx.Done():
+			r.Error = "gave up waiting for the running job: " + ctx.Err().Error()
+			return r
+		case <-time.After(5 * time.Second):
+		}
+	}
+	defer h.maint.Unlock()
+	h.busy.Store(true)
+	defer h.busy.Store(false)
+	h.measureFree(ctx)
+	r.Before = h.Disk()
+	r.Abandoned = h.reconcileDirs(ctx, dry)
+	if !dry {
+		out, err := h.guest(ctx, strings.Replace(pruneScript, "PRUNE_KB", strconv.Itoa(forcePruneKB), 1))
+		if err != nil {
+			r.Error = "clearing guest caches: " + err.Error()
+		} else {
+			r.CachesCleared = true
+			if s := strings.TrimSpace(out); s != "" {
+				h.log.Info("mac guest caches cleared on request", "host", h.cfg.Name, "detail", s)
+			}
+		}
+	}
+	tools, err := h.trimToolsDry(ctx, true, dry)
+	if err != nil && r.Error == "" {
+		r.Error = "tool cache: " + err.Error()
+	}
+	r.Tools = tools
+	h.listUnusedVMs(ctx)
+	f := h.measureFree(ctx)
+	if !dry {
+		h.setPaused(h.lowSpace(f))
+	}
+	r.After = h.Disk()
+	return r
 }
