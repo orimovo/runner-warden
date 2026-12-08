@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/orimovo/runner-warden/internal/clikit"
 	"io"
 	"maps"
 	"os"
@@ -80,8 +81,14 @@ func watchStatus(ctx context.Context, out io.Writer, every time.Duration, fetch 
 	}
 	// The alternate screen (as top and watch use) keeps frames out of the
 	// scrollback; each frame overwrites the last in place.
-	fmt.Fprint(out, "\x1b[?1049h\x1b[?25l")
-	defer fmt.Fprint(out, "\x1b[?25h\x1b[?1049l")
+	// Inside the menu's screen, draw there and leave it as it is.
+	if !clikit.InScreen() {
+		fmt.Fprint(out, "\x1b[?1049h\x1b[?25l")
+		defer fmt.Fprint(out, "\x1b[?25h\x1b[?1049l")
+	} else {
+		fmt.Fprint(out, "\x1b[?25l")
+		defer fmt.Fprint(out, "\x1b[?25h")
+	}
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {

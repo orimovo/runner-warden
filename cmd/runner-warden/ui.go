@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/user"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,36 +60,72 @@ func menuItems() []menuItem {
 	}
 }
 
-// runMenu is what runner-warden does with no arguments: the menu on a
-// terminal, the help otherwise.
+// runMenu is what runner-warden does with no arguments: on a terminal, a
+// full-screen menu that runs each choice inside it and comes back; the help
+// otherwise.
 func runMenu(root *cobra.Command) error {
 	if !ui.Interactive {
 		return root.Help()
 	}
-	status, rep := menuStatus()
-	clikit.Header(ui, product(), status)
-	items := menuItems()
-	if rep != nil && rep.Version != "" && rep.Version != version {
-		for i := range items {
-			if items[i].Label == "Update" {
-				items[i].Hint = ui.Paint(clikit.Palette.Warn, "the service runs "+rep.Version+", this CLI is "+version)
-			}
-		}
+	// Sort out access to the service first: it may ask for a password once,
+	// or run this again under the control group.
+	if _, err := controlClient(); err != nil {
+		fmt.Fprintf(ui.Out, "  %s %v\n", ui.Mark("warn"), err)
 	}
-	rows := make([]clikit.Item, len(items))
-	for i, it := range items {
-		rows[i] = it.Item
-	}
-	i, err := clikit.Select(ui, "What do you want to do?", rows)
-	if errors.Is(err, clikit.ErrCancelled) {
-		return exitCode(130)
-	}
+	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(ui.Out)
-	root.SetArgs(items[i].args)
-	return root.Execute()
+	sc, err := clikit.OpenScreen(ui)
+	if err != nil {
+		return err
+	}
+	defer sc.Close()
+	ran := false
+	for {
+		status, rep := menuStatus()
+		items := menuItems()
+		if rep != nil && rep.Version != "" && rep.Version != version {
+			for i := range items {
+				if items[i].Label == "Update" {
+					items[i].Hint = ui.Paint(clikit.Palette.Warn, "the service runs "+rep.Version+", this CLI is "+version)
+				}
+			}
+		}
+		rows := make([]clikit.Item, len(items))
+		for i, it := range items {
+			rows[i] = it.Item
+		}
+		header := func(compact bool) []string { return clikit.HeaderLines(ui, product(), status, compact) }
+		i, err := sc.Menu(header, "What do you want to do?", rows)
+		if errors.Is(err, clikit.ErrCancelled) {
+			if ran {
+				return nil
+			}
+			return exitCode(130)
+		}
+		if err != nil {
+			return err
+		}
+		ran = true
+		back, err := sc.Run(exec.Command(exe, childArgs(items[i].args)...)) //nolint:gosec // this binary, with a menu row's fixed arguments
+		if err != nil || !back {
+			return err
+		}
+	}
+}
+
+// childArgs passes the global flags this run was given on to a command the
+// menu runs.
+func childArgs(args []string) []string {
+	out := slices.Clone(args)
+	if instanceFlag != "" {
+		out = append(out, "--instance", instanceFlag)
+	}
+	if noColorFlag {
+		out = append(out, "--no-color")
+	}
+	return out
 }
 
 // menuStatus is the header's second line, from a quick status call. The

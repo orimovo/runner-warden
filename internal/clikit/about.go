@@ -1,4 +1,4 @@
-// Code synced from orimovo/standards@fab479bca7a4 cli/go/clikit by cli/sync.sh. DO NOT EDIT.
+// Code synced from orimovo/standards@e45ccd948393 cli/go/clikit by cli/sync.sh. DO NOT EDIT.
 
 package clikit
 
@@ -25,24 +25,39 @@ const orgURL = "github.com/orimovo"
 // Header prints the menu header: the small product logo with the name,
 // version and a status line beside it, and the Part of Orimovo line.
 func Header(p Profile, prod Product, status string) {
+	for _, l := range HeaderLines(p, prod, status, false) {
+		fmt.Fprintln(p.Out, l)
+	}
+	fmt.Fprintln(p.Out)
+}
+
+// HeaderLines is Header as lines. compact drops the logo, for a short
+// terminal: name, version and status on one line.
+func HeaderLines(p Profile, prod Product, status string, compact bool) []string {
 	text := []string{p.Bold(prod.Name) + " " + p.Paint(Palette.Muted, prod.Version)}
+	if compact {
+		l := "  " + text[0]
+		if status != "" {
+			l += "  " + status
+		}
+		return []string{l}
+	}
 	if status != "" {
 		text = append(text, status)
 	}
 	art := logoLines(p, prod.Logo, 14)
+	var out []string
 	if art == nil {
 		for _, t := range text {
-			fmt.Fprintln(p.Out, "  "+t)
+			out = append(out, "  "+t)
 		}
-		fmt.Fprintln(p.Out, "  "+p.Paint(Palette.Muted, "Part of Orimovo"))
-		fmt.Fprintln(p.Out)
-		return
+		return append(out, "  "+p.Paint(Palette.Muted, "Part of Orimovo"))
 	}
 	text = append(text, "", p.Paint(Palette.Muted, "Part of ")+p.Bold("Orimovo"))
 	for _, l := range Beside(art, 14, 3, text) {
-		fmt.Fprintln(p.Out, "  "+l)
+		out = append(out, "  "+l)
 	}
-	fmt.Fprintln(p.Out)
+	return out
 }
 
 // About prints the about screen: large logo, name and version, tagline,
