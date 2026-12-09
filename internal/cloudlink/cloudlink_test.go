@@ -1,0 +1,336 @@
+package cloudlink
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/core"
+)
+
+type fakeHost struct {
+	mu      sync.Mutex
+	drained *bool
+	cleaned [][]string
+	plan    []core.CleanupHost
+}
+
+func (f *fakeHost) Status(context.Context) (any, error) { return map[string]any{"instance": "t"}, nil }
+func (f *fakeHost) CleanupPlan(context.Context) ([]core.CleanupHost, error) {
+	return f.plan, nil
+}
+func (f *fakeHost) Cleanup(_ context.Context, items, _ []string) ([]core.CleanupHost, error) {
+	f.mu.Lock()
+	f.cleaned = append(f.cleaned, items)
+	f.mu.Unlock()
+	return nil, nil
+}
+func (f *fakeHost) MacCleanup(context.Context, string) (any, error) { return nil, nil }
+func (f *fakeHost) Drain(on bool) error {
+	f.mu.Lock()
+	f.drained = &on
+	f.mu.Unlock()
+	return nil
+}
+func (f *fakeHost) KillRunner(context.Context, string) error    { return nil }
+func (f *fakeHost) ConfigSync(context.Context) (any, error)     { return nil, nil }
+func (f *fakeHost) Update(context.Context, string) (any, error) { return nil, nil }
+
+var plan = []core.CleanupHost{{Host: "home-ci", Items: []core.CleanupItem{
+	{ID: "images", Class: core.CleanAuto},
+	{ID: "volumes", Class: core.CleanReview},
+	{ID: "vm:base", Class: core.CleanConfirm, Name: "macos-base"},
+}}}
+
+// fakeCloud is the service side of the protocol, enough to test the agent.
+type fakeCloud struct {
+	t        *testing.T
+	key      ed25519.PrivateKey
+	hostPub  ed25519.PublicKey
+	mu       sync.Mutex
+	queue    []Command
+	results  chan Result
+	reports  chan Report
+	revoked  bool
+	unlinked bool
+}
+
+func newCloud(t *testing.T) (*fakeCloud, *httptest.Server) {
+	_, key, _ := ed25519.GenerateKey(rand.Reader)
+	fc := &fakeCloud{t: t, key: key, results: make(chan Result, 10), reports: make(chan Report, 10)}
+	srv := httptest.NewServer(http.HandlerFunc(fc.serve))
+	t.Cleanup(srv.Close)
+	return fc, srv
+}
+
+func (fc *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if r.URL.Path == PathEnrol {
+		var er EnrolRequest
+		_ = json.Unmarshal(body, &er)
+		if er.Code != "ABCD2345" {
+			http.Error(w, "no", http.StatusNotFound)
+			return
+		}
+		pk, _ := base64.StdEncoding.DecodeString(er.PublicKey)
+		fc.mu.Lock()
+		fc.hostPub = pk
+		fc.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(EnrolResponse{HostID: "h1", Workspace: "w1", WorkspaceName: "orimovo", Token: "tok",
+			ServerKey: base64.StdEncoding.EncodeToString(fc.key.Public().(ed25519.PublicKey))})
+		return
+	}
+	fc.mu.Lock()
+	revoked, pub := fc.revoked, fc.hostPub
+	fc.mu.Unlock()
+	if revoked || r.Header.Get("Authorization") != "Bearer tok" || r.Header.Get(HeaderHost) != "h1" {
+		http.Error(w, "revoked", http.StatusUnauthorized)
+		return
+	}
+	ts, _ := strconv.ParseInt(r.Header.Get(HeaderTime), 10, 64)
+	sig, _ := base64.StdEncoding.DecodeString(r.Header.Get(HeaderSignature))
+	if !ed25519.Verify(pub, RequestSigningBytes(r.Method, r.URL.Path, ts, body), sig) {
+		fc.t.Errorf("bad request signature on %s", r.URL.Path)
+		http.Error(w, "sig", http.StatusBadRequest)
+		return
+	}
+	switch r.URL.Path {
+	case PathReport:
+		var rep Report
+		_ = json.Unmarshal(body, &rep)
+		fc.reports <- rep
+		_ = json.NewEncoder(w).Encode(ReportResponse{IntervalSeconds: 10})
+	case PathCommands:
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			fc.mu.Lock()
+			q := fc.queue
+			fc.queue = nil
+			fc.mu.Unlock()
+			if len(q) > 0 {
+				_ = json.NewEncoder(w).Encode(CommandsResponse{Commands: q})
+				return
+			}
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+		_ = json.NewEncoder(w).Encode(CommandsResponse{})
+	case PathResults:
+		var res Result
+		_ = json.Unmarshal(body, &res)
+		fc.results <- res
+	case PathUnlink:
+		fc.mu.Lock()
+		fc.unlinked = true
+		fc.mu.Unlock()
+	}
+}
+
+func (fc *fakeCloud) send(c Command) {
+	if c.HostID == "" {
+		c.HostID = "h1"
+	}
+	if c.IssuedAt == 0 {
+		c.IssuedAt = time.Now().Unix()
+		c.ExpiresAt = c.IssuedAt + 120
+	}
+	c.Sign(fc.key)
+	fc.mu.Lock()
+	fc.queue = append(fc.queue, c)
+	fc.mu.Unlock()
+}
+
+func (fc *fakeCloud) result(t *testing.T) Result {
+	t.Helper()
+	select {
+	case r := <-fc.results:
+		return r
+	case <-time.After(5 * time.Second):
+		t.Fatal("no result")
+		return Result{}
+	}
+}
+
+func setup(t *testing.T, capability string) (*fakeCloud, *Agent, *fakeHost) {
+	dir := t.TempDir()
+	old := configPath
+	configPath = func(string) string { return filepath.Join(dir, "config.toml") }
+	t.Cleanup(func() { configPath = old })
+	fc, srv := newCloud(t)
+	h := &fakeHost{plan: plan}
+	a := New("t", "v0.0.0-test", h, func() string { return capability }, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = a.Loop(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	if _, err := a.Link(context.Background(), "ABCD-1234", "x", ""); err == nil {
+		t.Fatal("a wrong code linked")
+	}
+	if _, err := a.Link(context.Background(), srv.URL, "abcd-2345", "home-ci"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case rep := <-fc.reports:
+		if rep.Actions != capability || len(rep.Cleanup) != 1 || !strings.Contains(string(rep.Status), "instance") {
+			t.Fatalf("first report: %+v", rep)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no report")
+	}
+	return fc, a, h
+}
+
+func TestLinkReportsAndRunsSignedCommands(t *testing.T) {
+	fc, a, h := setup(t, config.CloudSafe)
+	if in := a.Info(); !in.Linked || in.WorkspaceName != "orimovo" || in.HostName != "home-ci" {
+		t.Fatalf("info: %+v", in)
+	}
+	fc.send(Command{ID: "c1", Action: ActDrain, Args: json.RawMessage(`{"on":true}`), Actor: "kyle"})
+	if r := fc.result(t); !r.OK {
+		t.Fatalf("drain: %+v", r)
+	}
+	h.mu.Lock()
+	if h.drained == nil || !*h.drained {
+		t.Fatal("not drained")
+	}
+	h.mu.Unlock()
+	// The same command again is not run twice.
+	fc.send(Command{ID: "c1", Action: ActDrain, Args: json.RawMessage(`{"on":false}`)})
+	fc.send(Command{ID: "c2", Action: ActCleanup, Args: json.RawMessage(`{"items":["home-ci/images","home-ci/volumes"]}`)})
+	if r := fc.result(t); r.CommandID != "c2" || !r.OK {
+		t.Fatalf("cleanup: %+v", r)
+	}
+	h.mu.Lock()
+	if !*h.drained || len(h.cleaned) != 1 {
+		t.Fatalf("drained %v cleaned %v", *h.drained, h.cleaned)
+	}
+	h.mu.Unlock()
+}
+
+func TestRefusals(t *testing.T) {
+	fc, _, h := setup(t, config.CloudSafe)
+	now := time.Now().Unix()
+	cases := []struct {
+		c    Command
+		want string
+	}{
+		{Command{ID: "r1", Action: ActDrain, IssuedAt: now - 300, ExpiresAt: now - 180}, "expired"},
+		{Command{ID: "r2", Action: ActDrain, IssuedAt: now, ExpiresAt: now + 3600}, "lifetime"},
+		{Command{ID: "r3", Action: ActDrain, HostID: "other"}, "another host"},
+		{Command{ID: "r4", Action: "shell", Args: json.RawMessage(`{"cmd":"rm -rf /"}`)}, "unknown action"},
+		{Command{ID: "r5", Action: ActCleanup, Args: json.RawMessage(`{"items":["home-ci/vm:base"]}`)}, "must be typed"},
+		{Command{ID: "r6", Action: ActCleanup, Args: json.RawMessage(`{"items":["home-ci/vm:base"],"delete":["macos-base"]}`)}, "confirm tier"},
+		{Command{ID: "r7", Action: ActCleanup, Args: json.RawMessage(`{"items":["home-ci/nope"]}`)}, "not in this host's cleanup plan"},
+		{Command{ID: "r8", Action: ActDrain, Args: json.RawMessage(`{"on":true,"extra":1}`)}, "bad arguments"},
+	}
+	for _, tc := range cases {
+		fc.send(tc.c)
+		r := fc.result(t)
+		if r.OK || !r.Refused || !strings.Contains(r.Error, tc.want) {
+			t.Errorf("%s: got %+v, want refusal with %q", tc.c.ID, r, tc.want)
+		}
+	}
+	// A forged signature.
+	c := Command{ID: "r9", HostID: "h1", Action: ActDrain, IssuedAt: now, ExpiresAt: now + 60}
+	_, other, _ := ed25519.GenerateKey(rand.Reader)
+	c.Sign(other)
+	fc.mu.Lock()
+	fc.queue = append(fc.queue, c)
+	fc.mu.Unlock()
+	if r := fc.result(t); !r.Refused || !strings.Contains(r.Error, "signature") {
+		t.Errorf("forged: %+v", r)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.drained != nil || len(h.cleaned) != 0 {
+		t.Fatalf("a refused command ran: drained %v cleaned %v", h.drained, h.cleaned)
+	}
+}
+
+func TestCapability(t *testing.T) {
+	for _, tc := range []struct {
+		capability, tier string
+		ok               bool
+	}{
+		{config.CloudReadOnly, TierRead, true}, {config.CloudReadOnly, TierAuto, false},
+		{config.CloudSafe, TierReview, true}, {config.CloudSafe, TierConfirm, false},
+		{"", TierConfirm, false}, {config.CloudAll, TierConfirm, true},
+	} {
+		if got := allowed(tc.capability, tc.tier); got != tc.ok {
+			t.Errorf("allowed(%q, %q) = %v", tc.capability, tc.tier, got)
+		}
+	}
+}
+
+func TestReadOnlyRefusesDrainAndAllowsConfirm(t *testing.T) {
+	fc, _, _ := setup(t, config.CloudReadOnly)
+	fc.send(Command{ID: "d", Action: ActDrain, Args: json.RawMessage(`{"on":true}`)})
+	if r := fc.result(t); !r.Refused || !strings.Contains(r.Error, "read-only") {
+		t.Fatalf("%+v", r)
+	}
+	fc.send(Command{ID: "p", Action: ActCleanupPlan})
+	if r := fc.result(t); !r.OK {
+		t.Fatalf("plan: %+v", r)
+	}
+}
+
+func TestAllRunsConfirmWithName(t *testing.T) {
+	fc, _, h := setup(t, config.CloudAll)
+	fc.send(Command{ID: "v", Action: ActCleanup, Args: json.RawMessage(`{"items":["home-ci/vm:base"],"delete":["macos-base"]}`)})
+	if r := fc.result(t); !r.OK {
+		t.Fatalf("%+v", r)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.cleaned) != 1 {
+		t.Fatal("not run")
+	}
+}
+
+func TestRevokedStopsAndUnlinkTellsCloud(t *testing.T) {
+	fc, a, _ := setup(t, config.CloudSafe)
+	fc.mu.Lock()
+	fc.revoked = true
+	fc.mu.Unlock()
+	deadline := time.Now().Add(5 * time.Second)
+	for a.Info().Revoked == "" {
+		if time.Now().After(deadline) {
+			t.Fatal("not marked revoked")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	fc.mu.Lock()
+	fc.revoked = false
+	fc.mu.Unlock()
+	if err := a.Unlink(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if a.Info().Linked {
+		t.Fatal("still linked")
+	}
+	if l, _ := Load("t"); l != nil {
+		t.Fatal("link file kept")
+	}
+}
+
+func TestLinkRefusesPlainHTTP(t *testing.T) {
+	a := New("t", "v", &fakeHost{}, nil, nil)
+	if _, err := a.Link(context.Background(), "http://example.com", "ABCD2345", ""); err == nil || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("err = %v", err)
+	}
+}

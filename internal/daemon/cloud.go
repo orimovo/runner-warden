@@ -1,0 +1,84 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+
+	"github.com/orimovo/runner-warden/internal/cloudlink"
+	"github.com/orimovo/runner-warden/internal/configsync"
+	"github.com/orimovo/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/hookapi"
+)
+
+// cloudHost lets the Cloud agent use the control API's handlers, and
+// nothing more.
+type cloudHost struct{ h hookapi.Handlers }
+
+func (c cloudHost) Status(ctx context.Context) (any, error) { return c.h.Status(ctx) }
+
+func (c cloudHost) CleanupPlan(ctx context.Context) ([]core.CleanupHost, error) {
+	r := c.h.Cleanup(ctx, hookapi.CleanupRequest{DryRun: true})
+	if r.Error != "" {
+		return nil, errors.New(r.Error)
+	}
+	return r.Hosts, nil
+}
+
+func (c cloudHost) Cleanup(ctx context.Context, items, del []string) ([]core.CleanupHost, error) {
+	r := c.h.Cleanup(ctx, hookapi.CleanupRequest{Items: items, Delete: del, WaitSeconds: 300})
+	if r.Error != "" {
+		return r.Hosts, errors.New(r.Error)
+	}
+	return r.Hosts, nil
+}
+
+func (c cloudHost) MacCleanup(ctx context.Context, host string) (any, error) {
+	r := c.h.MacCleanup(ctx, hookapi.MacCleanupRequest{Host: host, WaitSeconds: 300})
+	if r.Error != "" {
+		return r, errors.New(r.Error)
+	}
+	return r, nil
+}
+
+func (c cloudHost) Drain(on bool) error { return c.h.Drain(on) }
+
+func (c cloudHost) KillRunner(ctx context.Context, name string) error { return c.h.Kill(ctx, name) }
+
+func (c cloudHost) ConfigSync(ctx context.Context) (any, error) {
+	st := c.h.ConfigSync(ctx, configsync.SyncRequest{})
+	return st, nil
+}
+
+func (c cloudHost) Update(ctx context.Context, version string) (any, error) {
+	r := c.h.Update(ctx, hookapi.UpdateRequest{Version: version})
+	if r.Error != "" {
+		return r, errors.New(r.Error)
+	}
+	return r, nil
+}
+
+// newCloud builds the Cloud agent over the control handlers. It idles
+// until the instance is linked.
+func (d *Daemon) newCloud() *cloudlink.Agent {
+	return cloudlink.New(d.cfg.Instance, Version, cloudHost{d.controlHandlers()}, d.cfg.CloudActions, d.log.With("component", "cloud"))
+}
+
+// cloudLink links, unlinks or describes the Cloud link for the CLI (the
+// link file is root's, so the service writes it).
+func (d *Daemon) cloudLink(ctx context.Context, req hookapi.CloudLinkRequest) hookapi.CloudLinkResponse {
+	if d.cloud == nil {
+		return hookapi.CloudLinkResponse{Error: "Cloud is not available in this service"}
+	}
+	switch {
+	case req.Off:
+		if err := d.cloud.Unlink(ctx); err != nil {
+			return hookapi.CloudLinkResponse{Error: err.Error()}
+		}
+		return hookapi.CloudLinkResponse{}
+	case req.Code != "":
+		if _, err := d.cloud.Link(ctx, req.Server, req.Code, req.Name); err != nil {
+			return hookapi.CloudLinkResponse{Error: err.Error()}
+		}
+	}
+	return hookapi.CloudLinkResponse{Link: d.cloud.Info()}
+}

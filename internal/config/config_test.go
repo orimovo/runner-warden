@@ -60,6 +60,9 @@ func TestLoadDefaults(t *testing.T) {
 	if !c.Targets[0].Core().IsOrg() || c.Targets[1].Core().Repo != "tool" {
 		t.Fatal("target conversion")
 	}
+	if c.CloudActions() != CloudSafe {
+		t.Fatalf("cloud.actions default = %q", c.CloudActions())
+	}
 }
 
 func TestValidateRejects(t *testing.T) {
@@ -79,6 +82,7 @@ func TestValidateRejects(t *testing.T) {
 		"unknown key":         `prefix="my-ci"` + "\nbogus=1\n[limits]\nmemory_budget=\"1GiB\"\n[linux]\nenabled=true\n",
 		"overcommit too high": `prefix="my-ci"` + "\n[limits]\nmemory_budget=\"1GiB\"\ncpu_overcommit=5\n[linux]\nenabled=true\n",
 		"overcommit below 1":  `prefix="my-ci"` + "\n[limits]\nmemory_budget=\"1GiB\"\ncpu_overcommit=0.5\n[linux]\nenabled=true\n",
+		"bad cloud actions":   `prefix="my-ci"` + "\n[limits]\nmemory_budget=\"1GiB\"\n[linux]\nenabled=true\n[cloud]\nactions=\"everything\"\n",
 	}
 	for name, s := range cases {
 		if _, err := Load(write(t, s)); err == nil {

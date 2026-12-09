@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/orimovo/runner-warden/internal/autocache"
+	"github.com/orimovo/runner-warden/internal/cloudlink"
 	"github.com/orimovo/runner-warden/internal/configsync"
 	"github.com/orimovo/runner-warden/internal/core"
 	"github.com/orimovo/runner-warden/internal/ghlink"
@@ -622,6 +623,8 @@ type StatusReport struct {
 	ConfigSync *configsync.Status `json:"config_sync,omitempty"`
 	// GitHubLink is the GitHub account linked in the wizard (no token).
 	GitHubLink *ghlink.Info `json:"github_link,omitempty"`
+	// CloudLink is the link to runner-warden Cloud (no secrets).
+	CloudLink *cloudlink.Info `json:"cloud_link,omitempty"`
 }
 
 // errStarting answers control requests that need the running daemon.
@@ -691,6 +694,7 @@ func (d *Daemon) handlers() hookapi.Handlers {
 			return d.sync.CheckNow(ctx, req)
 		},
 		GitHubLink:   d.githubLink,
+		CloudLink:    d.cloudLink,
 		GitHubBrowse: d.githubBrowse,
 		ConfigSource: func(ctx context.Context, req configsync.LinkRequest) configsync.LinkResponse {
 			if d.sync == nil {
@@ -728,6 +732,11 @@ func (d *Daemon) status(ctx context.Context) StatusReport {
 	if l, err := ghlink.Load(d.cfg.Instance); err == nil && l != nil {
 		info := l.Info()
 		rep.GitHubLink = &info
+	}
+	if d.cloud != nil {
+		if info := d.cloud.Info(); info.Linked || info.LastError != "" {
+			rep.CloudLink = &info
+		}
 	}
 	d.mu.Lock()
 	rs := make([]runnerRec, 0, len(d.runners))

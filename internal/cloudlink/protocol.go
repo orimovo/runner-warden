@@ -1,0 +1,142 @@
+package cloudlink
+
+import (
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/orimovo/runner-warden/internal/core"
+)
+
+// Agent API paths, relative to the server. See docs/cloud-protocol.md.
+const (
+	PathEnrol    = "/agent/v1/enrol"
+	PathReport   = "/agent/v1/report"
+	PathCommands = "/agent/v1/commands"
+	PathResults  = "/agent/v1/results"
+	PathUnlink   = "/agent/v1/unlink"
+)
+
+// Request headers on every call after enrolment.
+const (
+	HeaderHost      = "X-RW-Host"
+	HeaderTime      = "X-RW-Time"
+	HeaderSignature = "X-RW-Signature"
+)
+
+// EnrolRequest trades a one-time code for a host token.
+type EnrolRequest struct {
+	Code      string `json:"code"`
+	Name      string `json:"name"`       // the instance, as the dashboard shows it
+	Hostname  string `json:"hostname"`   // the machine
+	PublicKey string `json:"public_key"` // base64 ed25519
+	Version   string `json:"version"`
+	OS        string `json:"os"`
+	Arch      string `json:"arch"`
+}
+
+// EnrolResponse is the new host's identity.
+type EnrolResponse struct {
+	HostID        string `json:"host_id"`
+	Workspace     string `json:"workspace"`
+	WorkspaceName string `json:"workspace_name,omitempty"`
+	Token         string `json:"token"`
+	ServerKey     string `json:"server_key"` // base64 ed25519: verifies commands
+}
+
+// Report is what the host sends on each interval.
+type Report struct {
+	SentAt  time.Time       `json:"sent_at"`
+	Version string          `json:"version"`
+	Actions string          `json:"actions"` // the host's cap
+	Status  json.RawMessage `json:"status"`  // GET /v1/status, as is
+	// Cleanup is the latest dry-run plan, sent when it is new.
+	Cleanup   []core.CleanupHost `json:"cleanup,omitempty"`
+	CleanupAt time.Time          `json:"cleanup_at,omitzero"`
+}
+
+// ReportResponse tells the agent how often to report.
+type ReportResponse struct {
+	IntervalSeconds int  `json:"interval_seconds,omitempty"`
+	Watching        bool `json:"watching,omitempty"` // someone has the host open
+}
+
+// Command is one signed request from the dashboard.
+type Command struct {
+	ID        string          `json:"id"`
+	HostID    string          `json:"host_id"`
+	Action    string          `json:"action"`
+	Args      json.RawMessage `json:"args,omitempty"`
+	Actor     string          `json:"actor,omitempty"` // who asked, for the log
+	IssuedAt  int64           `json:"issued_at"`       // unix seconds
+	ExpiresAt int64           `json:"expires_at"`
+	Signature string          `json:"signature"` // base64 ed25519 over SignedBytes
+}
+
+// CommandsResponse is a long poll's answer.
+type CommandsResponse struct {
+	Commands []Command `json:"commands"`
+}
+
+// Result is a command's outcome.
+type Result struct {
+	CommandID string `json:"command_id"`
+	OK        bool   `json:"ok"`
+	// Refused is set when the host would not run it (cap, expiry,
+	// signature, unknown item): nothing was changed.
+	Refused bool   `json:"refused,omitempty"`
+	Error   string `json:"error,omitempty"`
+	Output  any    `json:"output,omitempty"`
+}
+
+// SignedBytes is what the service signs for a command.
+func (c *Command) SignedBytes() []byte {
+	sum := sha256.Sum256(c.Args)
+	return []byte("rw-cmd-v1\n" + c.ID + "\n" + c.HostID + "\n" + c.Action + "\n" +
+		strconv.FormatInt(c.IssuedAt, 10) + "\n" + strconv.FormatInt(c.ExpiresAt, 10) + "\n" + hex.EncodeToString(sum[:]))
+}
+
+// Sign signs the command with the service's key (the service and tests).
+func (c *Command) Sign(key ed25519.PrivateKey) {
+	c.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(key, c.SignedBytes()))
+}
+
+// MaxCommandLife is the longest a command may live: one that sat longer
+// (the host was offline) is never run.
+const MaxCommandLife = 2 * time.Minute
+
+// clockSkew is how far ahead of the host's clock a command may be issued.
+const clockSkew = time.Minute
+
+// verify checks a command's signature, target and lifetime.
+func (c *Command) verify(serverKey ed25519.PublicKey, hostID string, now time.Time) error {
+	sig, err := base64.StdEncoding.DecodeString(c.Signature)
+	if err != nil || !ed25519.Verify(serverKey, c.SignedBytes(), sig) {
+		return fmt.Errorf("bad signature")
+	}
+	if c.HostID != hostID {
+		return fmt.Errorf("command is for another host")
+	}
+	issued, expires := time.Unix(c.IssuedAt, 0), time.Unix(c.ExpiresAt, 0)
+	switch {
+	case expires.Sub(issued) > MaxCommandLife || !expires.After(issued):
+		return fmt.Errorf("command lifetime over %s", MaxCommandLife)
+	case now.After(expires):
+		return fmt.Errorf("command expired %s ago", now.Sub(expires).Round(time.Second))
+	case issued.After(now.Add(clockSkew)):
+		return fmt.Errorf("command issued in the future: check this host's clock")
+	}
+	return nil
+}
+
+// RequestSigningBytes is what the host signs on each call, so a token alone
+// is not enough to act as the host.
+func RequestSigningBytes(method, path string, unix int64, body []byte) []byte {
+	sum := sha256.Sum256(body)
+	return []byte("rw-req-v1\n" + method + "\n" + path + "\n" + strconv.FormatInt(unix, 10) + "\n" + hex.EncodeToString(sum[:]))
+}

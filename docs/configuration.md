@@ -511,3 +511,25 @@ interval = "5m"                  # how often to check (at least 1m)
 | Status | `runner-warden status` shows a `config` line: the source, the commit in use and the last check, or why the last version was refused. `runner-warden logs -f --grep 'config sync'` follows it |
 | Access | The file is read with `token_file` if set, else the GitHub link, else the instance's token. A private repo looks "not found" to a sign-in that cannot read it. Anyone who can merge to that branch controls this host's config, which is root-equivalent: protect the branch |
 | Needs | A release with config sync and its systemd unit (`runner-warden update` installs both): the unit lets the service write its own config directory |
+
+## runner-warden Cloud
+
+`runner-warden cloud link` links the instance to runner-warden Cloud, the
+hosted dashboard, with the one-time code from the dashboard's *Add host*.
+Nothing is sent anywhere until you link. The link (host token and key) is
+kept in `/etc/runner-warden/<instance>/cloud-link.json`, readable by root
+only; `runner-warden cloud unlink` removes it.
+
+```toml
+[cloud]
+# What the dashboard may ask this host to do, whatever it says:
+#   "read-only"  reports only
+#   "safe"       (default) everything but actions that cannot be undone:
+#                cleanup of automatic and review items, Mac cleanup, config
+#                sync, drain, kill a runner, update
+#   "all"        also cleanup items that need their name typed (Tart VMs,
+#                base images), and only with that name sent along
+actions = "safe"
+```
+
+What a linked host sends and accepts is in [cloud-protocol.md](cloud-protocol.md).
