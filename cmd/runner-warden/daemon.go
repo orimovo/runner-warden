@@ -24,6 +24,7 @@ import (
 	"github.com/orimovo/runner-warden/internal/configsync"
 	"github.com/orimovo/runner-warden/internal/core"
 	"github.com/orimovo/runner-warden/internal/daemon"
+	"github.com/orimovo/runner-warden/internal/ghlink"
 	gh "github.com/orimovo/runner-warden/internal/github"
 	"github.com/orimovo/runner-warden/internal/imagegc"
 	"github.com/orimovo/runner-warden/internal/naming"
@@ -96,6 +97,7 @@ func runDaemon(ctx context.Context, inst string) error {
 			return fmt.Errorf("job slice: %w", err)
 		}
 	}
+	ghcrToken := registryToken(cfg)
 	binds, env, err := prepareCaches(cfg.Caches)
 	if err != nil {
 		return err
@@ -135,6 +137,7 @@ func runDaemon(ctx context.Context, inst string) error {
 					CacheEnv:         env,
 					Builds:           cfg.Linux.BuiltImages(),
 					RegistryAuthFile: config.RegistryAuthPath(cfg.Instance),
+					GHCRToken:        ghcrToken,
 					LogLevel:         cfg.LogLevel,
 					Log:              log.With("backend", "linux"),
 				})
@@ -143,7 +146,7 @@ func runDaemon(ctx context.Context, inst string) error {
 				}
 				bs[core.Linux] = b
 				if len(cfg.Linux.Hosts) > 0 {
-					pool, err := newLinuxHosts(cfg, hostID, exe, b, log)
+					pool, err := newLinuxHosts(cfg, hostID, exe, b, ghcrToken, log)
 					if err != nil {
 						return nil, nil, err
 					}
@@ -212,6 +215,23 @@ func runDaemon(ctx context.Context, inst string) error {
 	return d.Run(ctx)
 }
 
+// registryToken is the GitHub token that pulls ghcr.io images, here and on
+// linked hosts, wherever no `registry login ghcr.io` is stored: the GitHub
+// link from the wizard, else the instance's own token. github.registry =
+// "off" turns both off.
+func registryToken(cfg *config.Config) func() string {
+	return func() string {
+		if cfg.GitHub.Registry == config.RegistryOff {
+			return ""
+		}
+		if t := ghlink.Token(cfg.Instance); t != "" {
+			return t
+		}
+		t, _ := gh.Token(cfg.GitHub.TokenFile)
+		return t
+	}
+}
+
 // prepareCaches creates cache directories with the configured owner and
 // mode and returns the binds and env vars for runners and job containers.
 func prepareCaches(caches []config.Cache) ([]string, map[string]string, error) {
@@ -248,7 +268,7 @@ func prepareCaches(caches []config.Cache) ([]string, map[string]string, error) {
 
 // newLinuxHosts wraps this host's Docker backend with the [[linux.host]]
 // machines, reached over SSH with linux.ssh_key_file.
-func newLinuxHosts(cfg *config.Config, hostID, exe string, local *docker.Backend, log *slog.Logger) (*hostpool.Pool, error) {
+func newLinuxHosts(cfg *config.Config, hostID, exe string, local *docker.Backend, ghcrToken func() string, log *slog.Logger) (*hostpool.Pool, error) {
 	signer, _, err := winvm.EnsureKey(cfg.Linux.SSHKeyFile)
 	if err != nil {
 		return nil, fmt.Errorf("linux host ssh key: %w", err)
@@ -263,6 +283,7 @@ func newLinuxHosts(cfg *config.Config, hostID, exe string, local *docker.Backend
 	for _, h := range cfg.Linux.Hosts {
 		hosts = append(hosts, linuxhost.NewHost(linuxhost.HostConfig{
 			Name: h.Name, Exec: h.Exec, Binary: h.Binary, Agent: agent, Version: version, Self: exe,
+			RegistryToken: ghcrToken,
 			Cmd: winvm.NewSSHCommander(winvm.SSHConfig{
 				Addr: h.SSHAddr(), User: h.SSHUser, Signer: signer,
 				KnownHosts: filepath.Join(cfg.StateDir, "linux", h.Name, "known_hosts"),

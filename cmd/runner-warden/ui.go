@@ -55,7 +55,7 @@ func menuItems() []menuItem {
 		{clikit.Item{Label: "Dependencies", Hint: "images, caches and tools shared across repos", Command: "runner-warden deps"}, []string{"deps"}},
 		{clikit.Item{Label: "Drain", Hint: "stop taking new jobs (running jobs finish)", Command: "runner-warden drain"}, []string{"drain"}},
 		{clikit.Item{Label: "Resume", Hint: "take jobs again after a drain", Command: "runner-warden drain --off"}, []string{"drain", "--off"}},
-		{clikit.Item{Label: "Config source", Hint: "link the config to a file in GitHub, or keep it here", Command: "runner-warden config source"}, []string{"config", "source"}},
+		{clikit.Item{Label: "Link GitHub", Hint: "sign in once: config from a repo, private ghcr.io images", Command: "runner-warden config source"}, []string{"config", "source"}},
 		{clikit.Item{Label: "Update", Hint: "install the latest release", Command: "runner-warden update"}, []string{"update"}},
 		{clikit.Item{Label: "Check", Hint: "health of the service, Docker and disk", Command: "runner-warden check"}, []string{"check"}},
 		{clikit.Item{Label: "About", Hint: "version, licence, credits", Command: "runner-warden about"}, []string{"about"}},
@@ -89,8 +89,11 @@ func runMenu(root *cobra.Command) error {
 		items := menuItems()
 		if cs := configSyncOf(rep); cs != nil && cs.Linked() {
 			for i := range items {
-				if items[i].Label == "Config source" {
+				if items[i].Label == "Link GitHub" {
 					items[i].Hint = cs.Repo + "/" + cs.Path
+					if l := rep.GitHubLink; l != nil && l.Linked {
+						items[i].Hint = "as " + l.Login + " · " + items[i].Hint
+					}
 					if bad := cs.Result == configsync.ResultRejected || cs.Result == configsync.ResultRolledBack || cs.Result == configsync.ResultError; bad {
 						items[i].Hint = ui.Paint(clikit.Palette.Warn, items[i].Hint+": "+cs.Result)
 					}

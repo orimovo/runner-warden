@@ -71,6 +71,10 @@ type Request struct {
 	Handle *core.Handle     `json:"handle,omitempty"`
 	Runner string           `json:"runner,omitempty"`
 	Grace  time.Duration    `json:"grace,omitempty"`
+	// RegistryToken is the GitHub token the daemon pulls ghcr.io images
+	// with ("" for none): the host uses it unless it has its own ghcr.io
+	// sign-in. It travels on stdin, never in a command line.
+	RegistryToken string `json:"registry_token,omitempty"`
 	// OpCaches: the budget and the scopes in use on the host.
 	CacheMax   int64    `json:"cache_max,omitempty"`
 	CacheInUse []string `json:"cache_in_use,omitempty"`

@@ -36,6 +36,9 @@ type HostConfig struct {
 	Version string // this daemon's version; the host's agent must match
 	Self    string // this binary, installed on the host when it differs
 	Log     *slog.Logger
+	// RegistryToken returns the GitHub token for ghcr.io pulls; nil or ""
+	// for none.
+	RegistryToken func() string
 }
 
 // Host drives one remote host. It is up once it answered a ping with this
@@ -70,6 +73,9 @@ var errAgent = errors.New("agent unusable")
 
 func (h *Host) call(ctx context.Context, req Request) (Response, error) {
 	req.Config = h.cfg.Agent
+	if h.cfg.RegistryToken != nil {
+		req.RegistryToken = h.cfg.RegistryToken()
+	}
 	body, err := json.Marshal(req)
 	if err != nil {
 		return Response{}, err

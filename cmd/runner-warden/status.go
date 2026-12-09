@@ -171,6 +171,9 @@ func renderStatus(out io.Writer, rep daemon.StatusReport) {
 	if cs := rep.ConfigSync; cs != nil && cs.Linked() {
 		fmt.Fprintf(out, "config   %s\n", cs.Summary())
 	}
+	if l := rep.GitHubLink; l != nil && l.Linked {
+		fmt.Fprintf(out, "github   linked as %s (config, ghcr.io images)\n", l.Login)
+	}
 
 	busyOn := map[string]int{}
 	machine := map[string]string{} // runner -> machine

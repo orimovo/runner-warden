@@ -91,3 +91,20 @@ func TestPullAndBuildAuth(t *testing.T) {
 		t.Fatal("no sign-ins, no build auth")
 	}
 }
+
+func TestWithGitHubToken(t *testing.T) {
+	if got := (Store{}).WithGitHubToken("tok"); got[GHCR].Password != "tok" || got[GHCR].Username != "token" {
+		t.Fatalf("default: %+v", got)
+	}
+	own := Store{GHCR: {Username: "me", Password: "pat"}}
+	if got := own.WithGitHubToken("tok"); got[GHCR].Password != "pat" {
+		t.Fatal("a stored ghcr.io sign-in must win")
+	}
+	if got := (Store{}).WithGitHubToken(""); len(got) != 0 {
+		t.Fatal("no token, no sign-in")
+	}
+	var none Store
+	if got := none.WithGitHubToken("tok"); got.PullAuth("ghcr.io/me/r:1") == "" || got.PullAuth("docker.io/x:1") != "" {
+		t.Fatal("token only for ghcr.io")
+	}
+}

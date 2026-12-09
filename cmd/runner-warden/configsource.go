@@ -5,15 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"os/exec"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/orimovo/runner-warden/internal/clikit"
 	"github.com/orimovo/runner-warden/internal/configsync"
-	gh "github.com/orimovo/runner-warden/internal/github"
 )
 
 // configSourceCmd links the instance's config to a file in GitHub.
@@ -25,10 +22,12 @@ func configSourceCmd() *cobra.Command {
 		Short: "Link the config to a file in GitHub, or manage it on this host",
 		Long: `source picks where this instance's config.toml comes from.
 
-In a terminal it asks: "Link GitHub" lists the repos your GitHub sign-in
-(gh) can see and the .toml files in the one you pick; "I don't want to use
-GitHub" keeps config.toml on this host. With --repo and --path it links
-without asking.
+In a terminal it is a wizard: "Link GitHub" signs you in to GitHub (a code
+to enter at github.com/login/device), lists your repos and the .toml files
+in the one you pick, and links it. The same sign-in pulls ghcr.io images,
+here and on linked hosts. "I don't want to use GitHub" keeps config.toml on
+this host and removes the sign-in. With --repo and --path it links without
+asking.
 
 Once linked, the service checks the file every interval (default 5m). A new
 version is validated first, the old config is kept as config.toml.last-good,
@@ -36,8 +35,8 @@ and the service restarts in place to use it: running jobs keep going. If it
 cannot start with the new version, the last good config goes back and the
 commit is not tried again until the file changes.
 
-The service reads GitHub with its own token (github.token_file, or
---token-file): it must be able to read the repo.`,
+The service reads the file with the GitHub sign-in, or --token-file, or
+else its own token (github.token_file).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -54,11 +53,7 @@ The service reads GitHub with its own token (github.token_file, or
 				if err == nil {
 					fmt.Fprintf(out, "  Config: %s\n\n", cur.Summary())
 				}
-				items := []clikit.Item{
-					{Label: "Link GitHub", Hint: "pick a runner-warden config file in one of your repos", Command: "runner-warden config source --repo OWNER/NAME --path FILE"},
-					{Label: "I don't want to use GitHub", Hint: "keep config.toml on this host", Command: "runner-warden config source --off"},
-				}
-				i, err := clikit.Select(ui, "Where should this host's config come from?", items)
+				i, err := clikit.Select(ui, "Where should this host's config come from?", sourceChoices)
 				if errors.Is(err, clikit.ErrCancelled) {
 					return exitCode(130)
 				}
@@ -66,14 +61,26 @@ The service reads GitHub with its own token (github.token_file, or
 					return err
 				}
 				if i == 1 {
-					req.Off = true
-				} else {
-					if err := pickConfigFile(ctx, &req); err != nil {
+					if err := linkConfig(ctx, out, cl, configsync.LinkRequest{Off: true}, yes); err != nil {
 						return err
 					}
+					return unlinkGitHub(ctx, out, cl)
+				}
+				b, err := ensureLinked(ctx, out, cl)
+				if err != nil {
+					return err
+				}
+				if err := pickConfigFile(ctx, b, &req); err != nil {
+					return err
 				}
 			}
-			return linkConfig(ctx, out, cl, req, yes)
+			if err := linkConfig(ctx, out, cl, req, yes); err != nil {
+				return err
+			}
+			if !req.Off {
+				fmt.Fprintf(out, "  %s ghcr.io images in the config pull with your GitHub sign-in, here and on linked hosts\n", ui.Mark("ok"))
+			}
+			return nil
 		},
 	}
 	f := c.Flags()
@@ -199,90 +206,4 @@ func linkConfig(ctx context.Context, out io.Writer, cl interface {
 	}
 	fmt.Fprintf(out, "  %s linked: checked every %s\n", ui.Mark("ok"), resp.Status.Interval)
 	return printSyncStatus(out, resp.Status)
-}
-
-// pickConfigFile is "Link GitHub": the person's own GitHub sign-in (gh)
-// lists their repos and the .toml files in the one they pick.
-func pickConfigFile(ctx context.Context, req *configsync.LinkRequest) error {
-	token, err := userGitHubToken(ctx)
-	if err != nil {
-		return err
-	}
-	rest, err := gh.NewREST(token)
-	if err != nil {
-		return err
-	}
-	repo, err := pickRepo(ctx, rest)
-	if err != nil {
-		return err
-	}
-	sp := clikit.Spin(ui, "finding .toml files in "+repo.Owner+"/"+repo.Name)
-	files, err := rest.FindFiles(ctx, repo.Owner, repo.Name, repo.DefaultBranch, ".toml")
-	sp.Stop(err == nil && len(files) > 0, fmt.Sprintf("%d found", len(files)))
-	if len(files) == 0 {
-		if err != nil {
-			return err
-		}
-		return fmt.Errorf("%s/%s has no .toml file on %s: add the config there first", repo.Owner, repo.Name, repo.DefaultBranch)
-	}
-	items := make([]clikit.Item, len(files))
-	for i, f := range files {
-		items[i] = clikit.Item{Label: f}
-	}
-	i, err := clikit.Select(ui, "Pick your runner-warden config file", items)
-	if errors.Is(err, clikit.ErrCancelled) {
-		return exitCode(130)
-	}
-	if err != nil {
-		return err
-	}
-	req.Repo, req.Path, req.Ref = repo.Owner+"/"+repo.Name, files[i], repo.DefaultBranch
-	return nil
-}
-
-func pickRepo(ctx context.Context, rest *gh.REST) (gh.Repo, error) {
-	sp := clikit.Spin(ui, "listing your repos")
-	all, err := rest.ListMyRepos(ctx)
-	sp.Stop(err == nil, fmt.Sprintf("%d repos", len(all)))
-	if err != nil {
-		return gh.Repo{}, err
-	}
-	var repos []gh.Repo
-	var items []clikit.Item
-	for _, r := range all {
-		if r.Archived {
-			continue
-		}
-		hint := "public"
-		if r.Private {
-			hint = "private"
-		}
-		repos = append(repos, r)
-		items = append(items, clikit.Item{Label: r.Owner + "/" + r.Name, Hint: hint})
-	}
-	if len(repos) == 0 {
-		return gh.Repo{}, errors.New("your GitHub sign-in sees no repos")
-	}
-	i, err := clikit.Select(ui, "Which repo holds the config? (/ to search)", items)
-	if errors.Is(err, clikit.ErrCancelled) {
-		return gh.Repo{}, exitCode(130)
-	}
-	if err != nil {
-		return gh.Repo{}, err
-	}
-	return repos[i], nil
-}
-
-// userGitHubToken is the person's own GitHub sign-in, from gh. It is used
-// here only to browse; the service reads the file with its own token.
-func userGitHubToken(ctx context.Context) (string, error) {
-	c := exec.CommandContext(ctx, "gh", "auth", "token")
-	if u := os.Getenv("SUDO_USER"); u != "" && os.Geteuid() == 0 {
-		c = exec.CommandContext(ctx, "sudo", "-u", u, "-H", "gh", "auth", "token") //nolint:gosec // fixed args; SUDO_USER is only honoured when already root
-	}
-	b, err := c.Output()
-	if t := strings.TrimSpace(string(b)); err == nil && t != "" {
-		return t, nil
-	}
-	return "", errors.New("link GitHub first: run `gh auth login`, then try again (or name the file with --repo and --path)")
 }

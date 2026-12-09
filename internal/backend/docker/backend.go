@@ -76,6 +76,10 @@ type Config struct {
 	// and build runner images; "" or a missing file pulls anonymously. It is
 	// read at each pull, so a new sign-in needs no restart.
 	RegistryAuthFile string
+	// GHCRToken, when set, returns a GitHub token that pulls from ghcr.io
+	// unless RegistryAuthFile has a ghcr.io sign-in ("" for none). Asked at
+	// each pull, like the sign-ins are read.
+	GHCRToken func() string
 
 	// LogLevel is the slog level the out-of-process proxies log at ("" = info).
 	LogLevel string
@@ -241,7 +245,7 @@ func (b *Backend) Prepare(ctx context.Context) error {
 			b.log.Warn("runner image pull failed, using local copy", "image", b.cfg.Image, "error", err.Error())
 			return nil
 		}
-		return pullError(b.cfg.Image, err)
+		return b.pullError(b.cfg.Image, err)
 	}
 	return nil
 }
@@ -255,7 +259,10 @@ func (b *Backend) auths() registryauth.Store {
 	s, err := registryauth.Load(b.cfg.RegistryAuthFile)
 	if err != nil {
 		b.log.Warn("registry sign-ins unreadable, pulling anonymously", "error", err.Error())
-		return nil
+		s = nil
+	}
+	if b.cfg.GHCRToken != nil {
+		return s.WithGitHubToken(b.cfg.GHCRToken())
 	}
 	return s
 }
@@ -264,13 +271,21 @@ func (b *Backend) pullOptions(ref string) image.PullOptions {
 	return image.PullOptions{RegistryAuth: b.auths().PullAuth(ref)}
 }
 
+// pullHint names the fix for a refused pull from host.
+func (b *Backend) pullHint(host string) string {
+	if host == registryauth.GHCR && b.cfg.GHCRToken != nil && b.cfg.GHCRToken() != "" {
+		return "the GitHub sign-in cannot read it: it needs read:packages and access to the package (`runner-warden config source` links GitHub again), or sign in with another token: `runner-warden registry login ghcr.io`"
+	}
+	return "a private image needs `runner-warden registry login " + host + "`"
+}
+
 // pullError names the fix when a registry refused the pull: a private image
 // needs a sign-in for its registry.
-func pullError(ref string, err error) error {
+func (b *Backend) pullError(ref string, err error) error {
 	msg := strings.ToLower(err.Error())
 	for _, s := range []string{"denied", "unauthorized", "authentication required", "no basic auth credentials"} {
 		if strings.Contains(msg, s) {
-			return fmt.Errorf("pull %s: %w (a private image needs `runner-warden registry login %s`)", ref, err, registryauth.HostOf(ref))
+			return fmt.Errorf("pull %s: %w (%s)", ref, err, b.pullHint(registryauth.HostOf(ref)))
 		}
 	}
 	return fmt.Errorf("pull %s: %w", ref, err)
@@ -312,7 +327,7 @@ func (b *Backend) EnsureImage(ctx context.Context, ref string) error {
 		b.pulled.Store(ref, time.Now())
 		return nil
 	}
-	return pullError(ref, err)
+	return b.pullError(ref, err)
 }
 
 func (b *Backend) pull(ctx context.Context, ref string) error {

@@ -264,14 +264,14 @@ Every Linux job runs in a container of the default runner image. `setup` asks wh
 
 ### Private images
 
-Pulls are anonymous unless the instance has a sign-in for the image's registry.
+Pulls are anonymous unless the instance has a sign-in for the image's registry. ghcr.io needs none: it is pulled with the [GitHub link](#the-github-link), or else the instance's own token (it needs `read:packages`), here and on linked hosts. `[github] registry = "off"` turns that off.
 
 ```bash
-# GitHub's registry, with the token this instance already uses (needs read:packages)
-sudo runner-warden registry login ghcr.io --github-token
+# GitHub's registry, with a token of its own (wins over the link)
+gh auth token | sudo runner-warden registry login ghcr.io -u my-user --password-stdin
 
 # any registry: the password or token comes from stdin, never an argument
-gh auth token | sudo runner-warden registry login ghcr.io -u my-user --password-stdin
+sudo runner-warden registry login registry.example.com -u my-user --password-stdin < token.txt
 ```
 
 | Topic | Detail |
@@ -280,11 +280,11 @@ gh auth token | sudo runner-warden registry login ghcr.io -u my-user --password-
 | Checked | `login` asks the registry first and stores nothing when refused (`--no-verify` skips that) |
 | Stored | `/etc/runner-warden/<instance>/registries.json`, readable by root only. Not in `config.toml`, never logged |
 | Used for | Pulling the default image, per-job images and the `FROM` image of anything runner-warden builds. Read at each pull: no restart needed |
-| Setup | When the chosen image is private at `ghcr.io` and the instance's GitHub token can read it, `setup` offers to use that token (`--ghcr-login` says yes for an unattended run; it is never stored unasked). For another registry, sign in first: `sudo runner-warden --instance <prefix> registry login <host> ...` works before `setup` |
-| Other hosts | Sign-ins are not sent over SSH: run `registry login` on each `[[linux.host]]` too |
+| Setup | A private `ghcr.io` image is checked with the GitHub sign-in and needs nothing stored. For another registry, sign in first: `sudo runner-warden --instance <prefix> registry login <host> ...` works before `setup` |
+| Other hosts | Stored sign-ins are not sent over SSH: run `registry login` on each `[[linux.host]]` for registries other than ghcr.io (ghcr.io uses the GitHub link there too) |
 | Refused pull | The error names the registry and the `registry login` command |
 
-⚠️ A sign-in also applies to the images repos pick in `.github/runner-warden.yml`. Anyone who can open a pull request can then run a job in any private image that both matches `linux.allowed_images` and is readable by the sign-in. Keep `allowed_images` narrow, and prefer a token that can only read packages over the instance's own token.
+⚠️ A sign-in, the GitHub link and the ghcr.io default included, also applies to the images repos pick in `.github/runner-warden.yml`. Anyone who can open a pull request can then run a job in any private image that both matches `linux.allowed_images` and is readable by the sign-in. Keep `allowed_images` narrow, and prefer a token that can only read packages over the instance's own token.
 
 ### An example to start from
 
@@ -466,12 +466,25 @@ keep_tools:                # tool, or tool/version; globs allowed; at most 20
 
 ## Config from GitHub
 
-The config can live in a GitHub repo, so it is changed by pull request and the host picks up each merge on its own. `runner-warden setup` asks first on a new host; `runner-warden config source` (also in the menu) links or unlinks a running one:
+The config can live in a GitHub repo, so it is changed by pull request and the host picks up each merge on its own. `runner-warden setup` asks first on a new host; *Link GitHub* in the menu (`runner-warden config source`) links or unlinks a running one. It is a wizard, with nothing to edit by hand:
 
 | Choice | What happens |
 |---|---|
-| Link GitHub | Lists the repos your own GitHub sign-in (`gh auth login`) can see, then the `.toml` files in the one you pick. The service reads that file with its own token, shows how it differs from the live config, and asks before applying it |
-| I don't want to use GitHub | config.toml stays on this host, edited by hand as before |
+| Link GitHub | Signs you in to GitHub: open github.com/login/device and enter the code shown (builds without runner-warden's own sign-in use the GitHub CLI's instead). Then it lists your repos and the `.toml` files in the one you pick, shows how that file differs from the live config, and asks before applying it. In setup, the image question also offers your ghcr.io images |
+| I don't want to use GitHub | config.toml stays on this host, edited by hand as before, and the GitHub sign-in is removed |
+
+### The GitHub link
+
+The sign-in is kept on the host in `/etc/runner-warden/<instance>/github-link.json` (root only, never logged or shown) and used for:
+
+| Use | Detail |
+|---|---|
+| Config | Reading the linked config file. A `token_file` in `config-source.toml` wins over it |
+| Images | Pulling from ghcr.io, here and on every `[[linux.host]]` (sent with each request over SSH, on stdin). A `registry login ghcr.io` on a machine wins over it. Without a link, the instance's own token (`github.token_file`) pulls from ghcr.io; `[github] registry = "off"` stops both |
+| Setup | On a new host the same sign-in is also the service's token, so setup needs no `gh` |
+| Status | `runner-warden status` shows `github   linked as <login>` |
+
+ghcr.io accepts only classic-scope tokens, so the link asks for `repo` (read private repos) and `read:packages`; setup also asks for `admin:org` and `workflow`, which the service needs anyway. `repo` also allows writes: where that matters, give the config its own read-only fine-grained token (`--token-file`) and ghcr.io its own `read:packages` token (`registry login`). Both win over the link.
 
 Without a terminal: `runner-warden config source --repo OWNER/NAME --path FILE [--ref BRANCH] [--interval 5m] [--yes]`, `runner-warden config source --off`, and on a new host `runner-warden setup --config-repo OWNER/NAME --config-path FILE`.
 
@@ -493,5 +506,5 @@ interval = "5m"                  # how often to check (at least 1m)
 | Rollback | A new version has to start. If the service stops with an error before it is up, or dies twice while starting, the last good config goes back, the commit is marked rolled back, and the service starts with the old config. `runner-warden config sync --retry` tries a refused or rolled-back commit again once its cause has passed |
 | Hand edits | GitHub wins: a hand edit of config.toml is replaced at the next check (logged, and shown by `config sync`). `runner-warden host add` prints the block to add to the file in GitHub instead of editing the host. To edit by hand for a while, `config source --off` first |
 | Status | `runner-warden status` shows a `config` line: the source, the commit in use and the last check, or why the last version was refused. `runner-warden logs -f --grep 'config sync'` follows it |
-| Access | The service's token must be able to read the repo. A private repo looks "not found" to a token that cannot. The narrowest choice is a fine-grained token with only Contents: read on that repo, named by `token_file`. Anyone who can merge to that branch controls this host's config, which is root-equivalent: protect the branch |
+| Access | The file is read with `token_file` if set, else the GitHub link, else the instance's token. A private repo looks "not found" to a sign-in that cannot read it. Anyone who can merge to that branch controls this host's config, which is root-equivalent: protect the branch |
 | Needs | A release with config sync and its systemd unit (`runner-warden update` installs both): the unit lets the service write its own config directory |
