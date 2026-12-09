@@ -58,3 +58,102 @@ func (r *REST) FindFiles(ctx context.Context, owner, repo, ref, suffix string) (
 	}
 	return out, nil
 }
+
+// Login is the token's user and its OAuth scopes (ScopesUnknown for tokens
+// that report none).
+func (r *REST) Login(ctx context.Context) (string, []string, error) {
+	u, resp, err := r.c.Users.Get(ctx, "")
+	if err != nil {
+		return "", nil, wrap("who am I", resp, err)
+	}
+	hv, ok := resp.Header["X-Oauth-Scopes"]
+	if !ok {
+		return u.GetLogin(), []string{ScopesUnknown}, nil
+	}
+	var scopes []string
+	for _, part := range strings.Split(strings.Join(hv, ","), ",") {
+		if s := strings.TrimSpace(part); s != "" {
+			scopes = append(scopes, s)
+		}
+	}
+	return u.GetLogin(), scopes, nil
+}
+
+// Package is a container image in GitHub's registry.
+type Package struct {
+	Owner string
+	Name  string
+	Org   bool // owned by an org, not the user
+}
+
+// Image is the package's ghcr.io reference without a tag.
+func (p Package) Image() string { return "ghcr.io/" + strings.ToLower(p.Owner) + "/" + p.Name }
+
+// ListContainerImages lists the container packages the token's user and
+// orgs own (needs read:packages).
+func (r *REST) ListContainerImages(ctx context.Context) ([]Package, error) {
+	login, _, err := r.Login(ctx)
+	if err != nil {
+		return nil, err
+	}
+	owners := []string{""} // the user
+	orgs, resp, err := r.c.Organizations.List(ctx, "", &github.ListOptions{PerPage: 100})
+	if err != nil {
+		return nil, wrap("list orgs", resp, err)
+	}
+	for _, o := range orgs {
+		owners = append(owners, o.GetLogin())
+	}
+	var out []Package
+	container := "container"
+	for _, owner := range owners {
+		opts := &github.PackageListOptions{PackageType: &container, ListOptions: github.ListOptions{PerPage: 100}}
+		var ps []*github.Package
+		var resp *github.Response
+		var err error
+		if owner == "" {
+			ps, resp, err = r.c.Users.ListPackages(ctx, "", opts)
+		} else {
+			ps, resp, err = r.c.Organizations.ListPackages(ctx, owner, opts)
+		}
+		if err != nil {
+			if owner == "" {
+				return nil, wrap("list packages", resp, err)
+			}
+			continue // an org that hides its packages from this token
+		}
+		for _, p := range ps {
+			pkg := Package{Owner: p.GetOwner().GetLogin(), Name: p.GetName(), Org: owner != ""}
+			if pkg.Owner == "" {
+				pkg.Owner = owner
+				if owner == "" {
+					pkg.Owner = login
+				}
+			}
+			out = append(out, pkg)
+		}
+	}
+	return out, nil
+}
+
+// ImageTags lists a container package's tags, newest version first.
+func (r *REST) ImageTags(ctx context.Context, p Package) ([]string, error) {
+	var vs []*github.PackageVersion
+	var resp *github.Response
+	var err error
+	if p.Org {
+		vs, resp, err = r.c.Organizations.PackageGetAllVersions(ctx, p.Owner, "container", p.Name, &github.PackageListOptions{ListOptions: github.ListOptions{PerPage: 30}})
+	} else {
+		vs, resp, err = r.c.Users.ListPackageVersions(ctx, "container", p.Name, &github.ListPackageVersionsOptions{ListOptions: github.ListOptions{PerPage: 30}})
+	}
+	if err != nil {
+		return nil, wrap("list image tags", resp, err)
+	}
+	var tags []string
+	for _, v := range vs {
+		if m, ok := v.GetMetadata(); ok && m != nil && m.Container != nil {
+			tags = append(tags, m.Container.Tags...)
+		}
+	}
+	return tags, nil
+}

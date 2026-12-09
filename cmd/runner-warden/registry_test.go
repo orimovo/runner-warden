@@ -288,6 +288,7 @@ func TestSetupChecksImageAccess(t *testing.T) {
 	private := func(image, base string) *config.Config {
 		c := newSetupConfig()
 		c.Linux.Image, c.Linux.Base = image, base
+		c.GitHub.Registry = config.RegistryOff // the opt-in flow below; the default is checked after it
 		return c
 	}
 
@@ -348,6 +349,15 @@ func TestSetupChecksImageAccess(t *testing.T) {
 	tokenWorks = true
 	if s, _, err := check(private("registry.example.com/r:1", ""), ""); err == nil || s.loginHost != "" || len(calls) != 1 {
 		t.Fatalf("the GitHub token must not be offered to another registry: %+v %v %v", s, calls, err)
+	}
+	// By default ghcr.io pulls use the GitHub sign-in: no question, nothing stored.
+	byDefault := newSetupConfig()
+	byDefault.Linux.Image = "ghcr.io/me/r:1"
+	if s, outText, err := check(byDefault, ""); err != nil || s.loginHost != "" || !strings.Contains(outText, "pulled with the GitHub sign-in") {
+		t.Fatalf("default: %+v %q %v", s, outText, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, registryauth.FileName)); err == nil {
+		t.Fatal("the default stores nothing")
 	}
 	// Refused but on this host already (built here, never pushed): carry on.
 	local = true

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/ghlink"
 	gh "github.com/orimovo/runner-warden/internal/github"
 )
 
@@ -31,6 +32,9 @@ type Options struct {
 	Log     *slog.Logger
 	// NewGitHub builds a client for a token; default the REST client.
 	NewGitHub func(token string) (GitHub, error)
+	// LinkToken is the GitHub link's token ("" for none); default
+	// ghlink.Token. It is used when the source names no token_file.
+	LinkToken func() string
 	// Restart drains the service and starts it again in place with the
 	// config now on disk. Running jobs keep going and are adopted.
 	Restart func(reason string)
@@ -53,6 +57,10 @@ func New(o Options) *Syncer {
 	}
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
+	}
+	if o.LinkToken == nil {
+		inst := o.Instance
+		o.LinkToken = func() string { return ghlink.Token(inst) }
 	}
 	st, err := LoadStatus(o.Instance)
 	if err != nil {
@@ -246,12 +254,19 @@ func (s *Syncer) apply(st Status, sha string, live, data []byte, next *config.Co
 }
 
 func (s *Syncer) client(src Source) (GitHub, error) {
+	// A token of the person's own first, then the GitHub link, then the
+	// instance's token.
 	file := src.TokenFile
+	if file == "" {
+		if t := s.o.LinkToken(); t != "" {
+			return s.o.NewGitHub(t)
+		}
+	}
 	if file == "" && s.o.Current != nil {
 		file = s.o.Current.GitHub.TokenFile
 	}
 	if file == "" {
-		return nil, errors.New("no token: set github.token_file or token_file in the link")
+		return nil, errors.New("no token: link GitHub with `runner-warden config source`")
 	}
 	tok, err := gh.Token(file)
 	if err != nil {
@@ -286,7 +301,7 @@ func (s *Syncer) fetch(ctx context.Context, src Source, skip string) (string, []
 
 func notFoundHint(err error, src Source) error {
 	if errors.Is(err, gh.ErrNotFound) {
-		return fmt.Errorf("%w (GitHub shows private repos as not found to a token that cannot read them: give this host's token read access to %s, or set token_file in %s)", err, src.Repo, "config-source.toml")
+		return fmt.Errorf("%w (GitHub shows a private repo as not found to a sign-in that cannot read it: link a GitHub account that can read %s with `runner-warden config source`, or set token_file in config-source.toml)", err, src.Repo)
 	}
 	return err
 }

@@ -135,7 +135,17 @@ type Config struct {
 // GitHub holds credentials settings.
 type GitHub struct {
 	TokenFile string `toml:"token_file"`
+	// Registry says whether the token also pulls images from GitHub's
+	// registry (ghcr.io): "token" (default) or "off". A stored
+	// `registry login ghcr.io` always wins over it.
+	Registry string `toml:"registry,omitempty"`
 }
+
+// RegistryToken and RegistryOff are the values of github.registry.
+const (
+	RegistryToken = "token"
+	RegistryOff   = "off"
+)
 
 // Limits bounds resource use across all jobs.
 type Limits struct {
@@ -714,6 +724,7 @@ func (c *Config) ApplyDefaults() {
 	def(&c.CacheDir, filepath.Join(CacheDir, c.Instance))
 	def(&c.LogLevel, "info")
 	def(&c.GitHub.TokenFile, filepath.Join(EtcDir, c.Instance, "token"))
+	def(&c.GitHub.Registry, RegistryToken)
 
 	defSize(&c.Limits.DefaultJobMem, 2*units.GiB)
 	defSize(&c.Limits.LightThreshold, 1*units.GiB)
@@ -840,6 +851,9 @@ func (c *Config) Validate() error {
 	}
 	if err := naming.ValidatePrefix(c.Prefix); err != nil {
 		add("prefix: %w", err)
+	}
+	if r := c.GitHub.Registry; r != "" && r != RegistryToken && r != RegistryOff {
+		add("github.registry %q: want %q or %q", r, RegistryToken, RegistryOff)
 	}
 	if c.Instance != "" && !regexpSafe(c.Instance) {
 		add("instance %q: use lowercase letters, digits and hyphens", c.Instance)

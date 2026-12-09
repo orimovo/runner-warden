@@ -57,6 +57,8 @@ type Handlers struct {
 	// ConfigSync and ConfigSource serve config sync (configsync.go).
 	ConfigSync   func(ctx context.Context, req configsync.SyncRequest) configsync.Status
 	ConfigSource func(ctx context.Context, req configsync.LinkRequest) configsync.LinkResponse
+	GitHubLink   func(ctx context.Context, req GitHubLinkRequest) GitHubLinkResponse
+	GitHubBrowse func(ctx context.Context, req GitHubBrowseRequest) GitHubBrowseResponse
 }
 
 // CleanupRequest is the body of POST /v1/cleanup. A dry run lists every

@@ -10,6 +10,7 @@ import (
 	"github.com/orimovo/runner-warden/internal/autocache"
 	"github.com/orimovo/runner-warden/internal/configsync"
 	"github.com/orimovo/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/ghlink"
 	"github.com/orimovo/runner-warden/internal/hookapi"
 	"github.com/orimovo/runner-warden/internal/scheduler"
 )
@@ -614,6 +615,8 @@ type StatusReport struct {
 	Persistent []core.PersistentContainer `json:"persistent,omitempty"`
 	// ConfigSync is where config.toml comes from and the last check.
 	ConfigSync *configsync.Status `json:"config_sync,omitempty"`
+	// GitHubLink is the GitHub account linked in the wizard (no token).
+	GitHubLink *ghlink.Info `json:"github_link,omitempty"`
 }
 
 func (d *Daemon) handlers() hookapi.Handlers {
@@ -638,6 +641,8 @@ func (d *Daemon) handlers() hookapi.Handlers {
 			}
 			return d.sync.CheckNow(ctx, req)
 		},
+		GitHubLink:   d.githubLink,
+		GitHubBrowse: d.githubBrowse,
 		ConfigSource: func(ctx context.Context, req configsync.LinkRequest) configsync.LinkResponse {
 			if d.sync == nil {
 				return configsync.LinkResponse{Error: "config sync is not available in this service"}
@@ -670,6 +675,10 @@ func (d *Daemon) status(ctx context.Context) StatusReport {
 	if d.sync != nil {
 		cs := d.sync.Status()
 		rep.ConfigSync = &cs
+	}
+	if l, err := ghlink.Load(d.cfg.Instance); err == nil && l != nil {
+		info := l.Info()
+		rep.GitHubLink = &info
 	}
 	d.mu.Lock()
 	rs := make([]runnerRec, 0, len(d.runners))

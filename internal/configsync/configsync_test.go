@@ -117,6 +117,7 @@ func (e *env) newSyncer(t *testing.T) {
 		Current:   cur,
 		Log:       slog.New(slog.DiscardHandler),
 		NewGitHub: func(string) (GitHub, error) { return e.gh, nil },
+		LinkToken: func() string { return "" },
 		Restart:   func(r string) { e.restarts = append(e.restarts, r) },
 	})
 }
@@ -246,7 +247,7 @@ func TestFetchErrorKeepsLiveConfig(t *testing.T) {
 	e.link(t)
 	e.gh.err = fmt.Errorf("resolve main: %w", gh.ErrNotFound)
 	st := e.s.Check(context.Background())
-	if st.Result != ResultError || !strings.Contains(st.Error, "read access") {
+	if st.Result != ResultError || !strings.Contains(st.Error, "cannot read it") {
 		t.Fatalf("status %+v", st)
 	}
 }

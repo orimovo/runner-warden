@@ -75,7 +75,7 @@ func setupCmd() *cobra.Command {
 	f.StringVar(&o.baseImage, "base-image", "", "Debian or Ubuntu image to add the Actions runner to, e.g. ubuntu:24.04")
 	f.StringVar(&o.dockerfile, "dockerfile", "", "path of a Dockerfile to build the runner image from")
 	f.BoolVar(&o.exampleDockerfile, "example-dockerfile", false, "write an example Dockerfile beside the config and build the runner image from it")
-	f.BoolVar(&o.ghcrLogin, "ghcr-login", false, "when the runner image is private at ghcr.io, store this instance's GitHub token as the sign-in without asking")
+	f.BoolVar(&o.ghcrLogin, "ghcr-login", false, "with github.registry = \"off\": store this instance's GitHub token as the ghcr.io sign-in without asking")
 	f.StringVar(&o.budget, "memory-budget", "", "memory for all jobs, e.g. 22GiB (default: detected)")
 	f.BoolVar(&o.tokenStdin, "token-stdin", false, "read the GitHub token from stdin instead of `gh auth token`")
 	f.StringVar(&o.sweep, "sweep", "pr", "workflow label rewrite: pr | push | print | none")
@@ -124,8 +124,9 @@ func runSetup(cmd *cobra.Command, o setupOpts) error {
 		}
 	}
 	var remote *remoteConfig
+	var link setupLink
 	if cfg == nil {
-		r, err := setupConfigSource(ctx, out, o, interactive)
+		r, err := setupConfigSource(ctx, out, o, interactive, &link)
 		if err != nil {
 			return err
 		}
@@ -185,6 +186,18 @@ func runSetup(cmd *cobra.Command, o setupOpts) error {
 	if err != nil {
 		return err
 	}
+	if img.fromGitHub {
+		b, err := link.browser(ctx, out)
+		if err != nil {
+			return err
+		}
+		ref, err := pickImage(ctx, b)
+		if err != nil {
+			return err
+		}
+		cfg.Linux.SetRunnerImage(ref, "", "", "")
+		fmt.Fprintf(out, "%s runner image %s (pulled with your GitHub sign-in)\n", ui.Mark("ok"), ref)
+	}
 
 	// Memory budget.
 	if o.budget != "" {
@@ -205,6 +218,19 @@ func runSetup(cmd *cobra.Command, o setupOpts) error {
 	// Token.
 	step(out, "GitHub access")
 	token, err := setupToken(ctx, cfg, o, in)
+	if err != nil && link.token == "" && interactive && !o.tokenStdin {
+		// No GitHub CLI sign-in to take: sign in here instead.
+		if _, lerr := link.browser(ctx, out); lerr != nil {
+			return lerr
+		}
+	}
+	if link.token != "" {
+		// One sign-in for everything: the wizard's GitHub sign-in is the
+		// service's token too, unless the instance has one already.
+		if _, terr := gh.Token(cfg.GitHub.TokenFile); terr != nil {
+			token, err = link.token, nil
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -293,6 +319,9 @@ func runSetup(cmd *cobra.Command, o setupOpts) error {
 		return err
 	}
 	if err := writeToken(cfg.GitHub.TokenFile, token); err != nil {
+		return err
+	}
+	if err := link.save(out, cfg.Instance); err != nil {
 		return err
 	}
 	if err := img.apply(out, cfg, token); err != nil {
