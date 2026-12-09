@@ -199,7 +199,9 @@ func (d *doc) daemonStatus(sock string) {
 		}
 	}
 	s := fmt.Sprintf("answering: %s, %s running", orQ(rep.Version), plural(running, "job"))
-	if rep.Scheduler.Draining {
+	if rep.Starting != "" {
+		d.add(sec, "Daemon", lvInfo, "starting: "+rep.Starting+" (it takes jobs once that is done)", nil)
+	} else if rep.Scheduler.Draining {
 		d.add(sec, "Daemon", lvWarn, s+", draining (taking no new jobs)",
 			&doctorFix{Text: "Take jobs again", Command: "runner-warden drain --off", argv: d.self("drain", "--off")})
 	} else {

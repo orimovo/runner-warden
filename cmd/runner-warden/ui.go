@@ -173,6 +173,9 @@ func menuStatus() (string, *daemon.StatusReport) {
 		}
 		return ui.Paint(clikit.Palette.Warn, "the service is not answering: "+err.Error()), nil
 	}
+	if rep.Starting != "" {
+		return ui.Paint(clikit.Palette.Accent, rep.Instance) + "  " + ui.Paint(clikit.Palette.Warn, "starting: "+rep.Starting), &rep
+	}
 	hosts := 1 + len(rep.LinuxHostNames) + len(rep.MacHostNames) + len(rep.WindowsHosts)
 	running := 0
 	for _, r := range rep.Runners {

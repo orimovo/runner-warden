@@ -1,4 +1,4 @@
-// Code synced from orimovo/standards@46521f4848b7 cli/go/clikit by cli/sync.sh. DO NOT EDIT.
+// Code synced from orimovo/standards@563820b701dd cli/go/clikit by cli/sync.sh. DO NOT EDIT.
 
 package clikit
 
@@ -212,9 +212,10 @@ func (s *Screen) Run(cmd *exec.Cmd) (back bool, err error) {
 	signal.Notify(ints, os.Interrupt)
 	runErr := cmd.Run()
 	signal.Stop(ints)
-	// A live view leaves the alternate screen when it ends; be sure to be
-	// back on it, keeping what the command printed.
-	fmt.Fprint(s.p.Out, "\x1b[?1049h\x1b[?25l")
+	// Keep what the command printed on screen. (Re-entering the alternate
+	// screen here would clear it: ?1049h wipes the alternate buffer even
+	// when already on it, which left a blank page with only the footer.)
+	fmt.Fprint(s.p.Out, "\x1b[?25l")
 	if err := s.raw(); err != nil {
 		return false, err
 	}

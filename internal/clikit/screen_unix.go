@@ -1,4 +1,4 @@
-// Code synced from orimovo/standards@46521f4848b7 cli/go/clikit by cli/sync.sh. DO NOT EDIT.
+// Code synced from orimovo/standards@563820b701dd cli/go/clikit by cli/sync.sh. DO NOT EDIT.
 
 //go:build unix
 

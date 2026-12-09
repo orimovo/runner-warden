@@ -166,3 +166,11 @@ func TestMacDisksListUnusedVMsOncePerMac(t *testing.T) {
 		t.Fatalf("%s", out)
 	}
 }
+
+func TestRenderStatusWhileStarting(t *testing.T) {
+	var b strings.Builder
+	renderStatus(&b, daemon.StatusReport{Instance: "home-ci", Starting: "preparing backends and probing linked hosts"})
+	if !strings.Contains(b.String(), "starting: preparing backends") || strings.Contains(b.String(), "MACHINE") {
+		t.Fatalf("%s", b.String())
+	}
+}

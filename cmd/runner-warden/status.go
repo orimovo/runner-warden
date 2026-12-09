@@ -170,6 +170,10 @@ func hostReserved(s scheduler.Status, name string) string {
 
 func renderStatus(out io.Writer, rep daemon.StatusReport) {
 	s := rep.Scheduler
+	if rep.Starting != "" {
+		fmt.Fprintf(out, "instance %s  prefix %s  host %s\n\nstarting: %s\n", rep.Instance, rep.Prefix, rep.HostID, rep.Starting)
+		return
+	}
 	fmt.Fprintf(out, "instance %s  prefix %s  host %s", rep.Instance, rep.Prefix, rep.HostID)
 	if s.Draining {
 		fmt.Fprint(out, "  DRAINING")
