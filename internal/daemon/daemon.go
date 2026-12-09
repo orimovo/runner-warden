@@ -18,6 +18,7 @@ import (
 	"github.com/orimovo/runner-warden/internal/autocache"
 	"github.com/orimovo/runner-warden/internal/backend/hostpool"
 	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/configsync"
 	"github.com/orimovo/runner-warden/internal/core"
 	gh "github.com/orimovo/runner-warden/internal/github"
 	"github.com/orimovo/runner-warden/internal/hookapi"
@@ -33,10 +34,14 @@ var Version = "dev"
 // Daemon is one running instance.
 type Daemon struct {
 	diskGC func() DiskGC
-	cfg    *config.Config
-	log    *slog.Logger
-	store  *store.Store
-	hostID string
+	// sync is config sync (nil: off); restart ends Run with ErrRestart.
+	sync    *configsync.Syncer
+	started func()
+	restart context.CancelCauseFunc
+	cfg     *config.Config
+	log     *slog.Logger
+	store   *store.Store
+	hostID  string
 	// learned is recent peak memory per job, for jobs no rule sizes.
 	learned *learn.Costs
 	// runDoneAt is when a run was first seen finished while one of our
@@ -145,6 +150,11 @@ type Options struct {
 	// DiskGC returns this host's image GC once MakeBackends has built it;
 	// nil when Linux is off. `runner-warden cleanup` plans and runs it.
 	DiskGC func() DiskGC
+	// ConfigSync keeps config.toml in step with a file in GitHub; nil
+	// turns the feature off (tests).
+	ConfigSync *configsync.Syncer
+	// Started is called once the daemon is up and serving.
+	Started func()
 }
 
 // New opens state and prepares everything that does not touch GitHub yet.
@@ -186,6 +196,8 @@ func New(o Options) (*Daemon, error) {
 		rest:      rest,
 		loops:     o.Loops,
 		diskGC:    o.DiskGC,
+		sync:      o.ConfigSync,
+		started:   o.Started,
 		listeners: map[scheduler.LaneKey]*gh.Listener{},
 		capacity:  map[scheduler.LaneKey]int{},
 		runners:   map[string]*runnerRec{},
@@ -297,6 +309,11 @@ func (d *Daemon) Close() error { return d.store.Close() }
 // Run starts everything and blocks until ctx is cancelled. Cancelling drains:
 // running jobs keep going in their containers and are adopted next start.
 func (d *Daemon) Run(ctx context.Context) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	d.mu.Lock()
+	d.restart = cancel
+	d.mu.Unlock()
 	for os, b := range d.backends {
 		if err := b.Prepare(ctx); err != nil {
 			return fmt.Errorf("prepare %s backend: %w", os, err)
@@ -354,15 +371,42 @@ func (d *Daemon) Run(ctx context.Context) error {
 	for name, f := range d.loops {
 		run(name, f)
 	}
+	if d.sync != nil {
+		run("config-sync", d.sync.Loop)
+	}
 	d.log.Info("daemon started", "instance", d.cfg.Instance, "host_id", d.hostID, "lanes", len(d.lanes))
+	if d.started != nil {
+		d.started()
+	}
 
 	<-ctx.Done()
 	d.sched.Drain(true)
 	d.hooks.Close()
 	wg.Wait()
 	d.sched.Wait()
+	if errors.Is(context.Cause(ctx), ErrRestart) {
+		d.log.Info("daemon stopped to restart in place", "reason", context.Cause(ctx).Error())
+		return ErrRestart
+	}
 	d.log.Info("daemon stopped")
 	return nil
+}
+
+// ErrRestart ends Run when the daemon asked to be started again in place
+// (a new config was applied). Running jobs keep going, as on any stop.
+var ErrRestart = errors.New("restart requested")
+
+// RequestRestart drains and ends Run with ErrRestart, after a moment so a
+// control request that caused it gets its answer first.
+func (d *Daemon) RequestRestart(reason string) {
+	time.AfterFunc(time.Second, func() {
+		d.mu.Lock()
+		cancel := d.restart
+		d.mu.Unlock()
+		if cancel != nil {
+			cancel(fmt.Errorf("%w: %s", ErrRestart, reason))
+		}
+	})
 }
 
 // HostIDFile records the host id for CLI commands that run beside the daemon.

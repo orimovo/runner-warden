@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/orimovo/runner-warden/internal/configsync"
 	"github.com/orimovo/runner-warden/internal/core"
 	"github.com/orimovo/runner-warden/internal/scheduler"
 )
@@ -53,6 +54,9 @@ type Handlers struct {
 	MacCleanup    func(ctx context.Context, req MacCleanupRequest) MacCleanupResponse
 	Update        func(ctx context.Context, req UpdateRequest) UpdateResponse
 	Cleanup       func(ctx context.Context, req CleanupRequest) CleanupResponse
+	// ConfigSync and ConfigSource serve config sync (configsync.go).
+	ConfigSync   func(ctx context.Context, req configsync.SyncRequest) configsync.Status
+	ConfigSource func(ctx context.Context, req configsync.LinkRequest) configsync.LinkResponse
 }
 
 // CleanupRequest is the body of POST /v1/cleanup. A dry run lists every
@@ -118,6 +122,7 @@ func NewHookServer(h Handlers) *http.Server {
 func NewControlServer(h Handlers) *http.Server {
 	mux := http.NewServeMux()
 	h.registerHooks(mux)
+	h.registerConfig(mux)
 	mux.HandleFunc("GET "+PathStatus, func(w http.ResponseWriter, r *http.Request) {
 		if h.Status == nil {
 			http.Error(w, "not implemented", http.StatusNotImplemented)

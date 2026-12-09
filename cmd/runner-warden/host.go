@@ -19,6 +19,7 @@ import (
 
 	"github.com/orimovo/runner-warden/internal/backend/winvm"
 	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/configsync"
 	"github.com/orimovo/runner-warden/internal/daemon"
 	"github.com/orimovo/runner-warden/internal/hostsetup"
 	"github.com/orimovo/runner-warden/internal/naming"
@@ -401,6 +402,17 @@ func (w *hostWizard) resolve(ctx context.Context, checks []hostsetup.Check) erro
 // save writes the config (keeping a backup), validates it, prepares a
 // Windows host and restarts the service.
 func (w *hostWizard) save(ctx context.Context, h hostsetup.Host) error {
+	if link, _ := configsync.LoadSource(w.inst); link != nil {
+		// A hand edit would be replaced by the next sync: the change goes
+		// in GitHub.
+		step(w.out, "Config")
+		fmt.Fprintf(w.out, "%s\n\nThis host's config comes from %s/%s@%s. Add the block above there; the service applies it within %s, or at once with `runner-warden config sync`.\n",
+			strings.TrimSpace(h.Block()), link.Repo, link.Path, link.Ref, link.Every())
+		if h.Kind == hostsetup.KindWindows {
+			fmt.Fprintf(w.out, "Once it is applied, run `runner-warden windows host-setup %s` to install the baseline on the PC.\n", h.Name)
+		}
+		return nil
+	}
 	src, err := os.ReadFile(w.path)
 	if err != nil {
 		return err

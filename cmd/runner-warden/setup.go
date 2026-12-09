@@ -23,6 +23,7 @@ import (
 	"github.com/orimovo/runner-warden/internal/assets"
 	"github.com/orimovo/runner-warden/internal/clikit"
 	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/configsync"
 	"github.com/orimovo/runner-warden/internal/core"
 	"github.com/orimovo/runner-warden/internal/daemon"
 	gh "github.com/orimovo/runner-warden/internal/github"
@@ -38,6 +39,7 @@ type setupOpts struct {
 	updateVars, allowPublic, autoUpdate      bool
 	image, baseImage, dockerfile             string
 	exampleDockerfile, ghcrLogin             bool
+	configRepo, configPath, configRef        string
 }
 
 func setupCmd() *cobra.Command {
@@ -48,7 +50,9 @@ func setupCmd() *cobra.Command {
 		Short:   "Install or update an instance in one guided run",
 		Long: `setup is idempotent and resumable:
 
-  1. preflight checks
+  1. preflight checks, then where the config comes from: "Link GitHub"
+     picks a config file in one of your repos (the service keeps it in
+     sync), "I don't want to use GitHub" builds one here
   2. prefix (required, no default) and GitHub token (from gh, with a scope check)
   3. orgs / repos to serve, and the image Linux jobs run in
   4. read-only scan: registered runners, local runner services, every runs-on
@@ -60,6 +64,9 @@ func setupCmd() *cobra.Command {
 	}
 	f := c.Flags()
 	f.StringVar(&o.prefix, "prefix", "", "naming prefix, e.g. my-ci (required on first run)")
+	f.StringVar(&o.configRepo, "config-repo", "", "owner/name of a repo holding this host's config (needs gh signed in)")
+	f.StringVar(&o.configPath, "config-path", "", "path of the config file in --config-repo")
+	f.StringVar(&o.configRef, "config-ref", "", "branch, tag or commit of --config-repo to follow (default: its default branch)")
 	f.StringSliceVar(&o.orgs, "org", nil, "org to serve at org level (repeatable)")
 	f.StringSliceVar(&o.repos, "repo", nil, "owner/name repo to serve (repeatable)")
 	f.StringSliceVar(&o.oses, "os", []string{"linux"}, "operating systems to serve for the given targets: linux, windows")
@@ -115,6 +122,18 @@ func runSetup(cmd *cobra.Command, o setupOpts) error {
 			cfg = c
 			fmt.Fprintf(out, "Resuming instance %s (%s)\n", inst, config.Path(inst))
 		}
+	}
+	var remote *remoteConfig
+	if cfg == nil {
+		r, err := setupConfigSource(ctx, out, o, interactive)
+		if err != nil {
+			return err
+		}
+		if r != nil {
+			remote, cfg = r, r.cfg
+		}
+	} else if o.configRepo != "" {
+		return errors.New("this instance has a config already: link it with `runner-warden config source`")
 	}
 	if cfg == nil {
 		cfg = &config.Config{
@@ -283,7 +302,15 @@ func runSetup(cmd *cobra.Command, o setupOpts) error {
 		fmt.Fprintf(out, "! control group %s: %v (only root can use the CLI until this is fixed)\n", cfg.ControlGroup, err)
 	}
 	cfgBefore, _ := os.ReadFile(config.Path(cfg.Instance))
-	if err := cfg.Save(config.Path(cfg.Instance)); err != nil {
+	if remote != nil {
+		// The file as it is in GitHub, byte for byte, so the first check
+		// finds it in sync.
+		if err := configsync.Install(cfg.Instance, remote.data, remote.src, remote.commit); err != nil {
+			return err
+		}
+	} else if src, _ := configsync.LoadSource(cfg.Instance); src != nil {
+		fmt.Fprintf(out, "  %s config.toml comes from %s/%s: change it there\n", ui.Mark("item"), src.Repo, src.Path)
+	} else if err := cfg.Save(config.Path(cfg.Instance)); err != nil {
 		return err
 	}
 	cfgAfter, _ := os.ReadFile(config.Path(cfg.Instance))

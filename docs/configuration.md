@@ -1,6 +1,6 @@
 # Configuration
 
-`/etc/runner-warden/<instance>/config.toml`. `setup` writes it; edit and `systemctl restart runner-warden@<instance>`. Check with `runner-warden config validate`.
+`/etc/runner-warden/<instance>/config.toml`. `setup` writes it; edit and `systemctl restart runner-warden@<instance>`. Check with `runner-warden config validate`. To keep it in a GitHub repo instead and have the service apply each new version itself, see [Config from GitHub](#config-from-github).
 
 ```toml
 prefix = "my-ci"                 # required, no default
@@ -463,3 +463,35 @@ keep_tools:                # tool, or tool/version; globs allowed; at most 20
 | Ownership | Labelled `role=persistent`, no runner label: any runner of this instance can list, exec, inspect, `cp`, `logs` and `rm` it. Other instances and non-matching names are unaffected |
 | Cleanup | Runner cleanup, reconcile and restore never remove it. `uninstall` does |
 | Memory | Runs in the job slice, outside the ledger. Its `memory.current` is added to `external_reserved` every 15s and shown in `status` |
+
+## Config from GitHub
+
+The config can live in a GitHub repo, so it is changed by pull request and the host picks up each merge on its own. `runner-warden setup` asks first on a new host; `runner-warden config source` (also in the menu) links or unlinks a running one:
+
+| Choice | What happens |
+|---|---|
+| Link GitHub | Lists the repos your own GitHub sign-in (`gh auth login`) can see, then the `.toml` files in the one you pick. The service reads that file with its own token, shows how it differs from the live config, and asks before applying it |
+| I don't want to use GitHub | config.toml stays on this host, edited by hand as before |
+
+Without a terminal: `runner-warden config source --repo OWNER/NAME --path FILE [--ref BRANCH] [--interval 5m] [--yes]`, `runner-warden config source --off`, and on a new host `runner-warden setup --config-repo OWNER/NAME --config-path FILE`.
+
+The link is kept beside the config, in `config-source.toml`, so the file in GitHub never has to say where it comes from:
+
+```toml
+repo = "my-org/infra"
+path = "ci/runner-warden/config.toml"
+ref = "main"                     # branch, tag or commit; written out at link time
+interval = "5m"                  # how often to check (at least 1m)
+# token_file = "/etc/runner-warden/my-ci/config-token"  # default: github.token_file
+```
+
+| Aspect | Behaviour |
+|---|---|
+| Checks | Every `interval`, and at once with `runner-warden config sync`. The branch is resolved to a commit and the file is read at that commit, so the commit shown is the one applied |
+| Validation | Before the live file is touched: every check `config validate` makes, plus the same instance, `prefix` and `state_dir` as now (change those by hand), and a readable `github.token_file`. A file that fails is refused and not read again until a new commit changes it |
+| Apply | The live config is kept as `config.toml.last-good` and the new one written in its place, byte for byte. If nothing in effect changed (comments, layout) that is all. Otherwise the service drains and starts again in the same process: running jobs keep going and are adopted, as on any restart, and systemd sees no restart |
+| Rollback | A new version has to start. If the service stops with an error before it is up, or dies twice while starting, the last good config goes back, the commit is marked rolled back, and the service starts with the old config. `runner-warden config sync --retry` tries a refused or rolled-back commit again once its cause has passed |
+| Hand edits | GitHub wins: a hand edit of config.toml is replaced at the next check (logged, and shown by `config sync`). `runner-warden host add` prints the block to add to the file in GitHub instead of editing the host. To edit by hand for a while, `config source --off` first |
+| Status | `runner-warden status` shows a `config` line: the source, the commit in use and the last check, or why the last version was refused. `runner-warden logs -f --grep 'config sync'` follows it |
+| Access | The service's token must be able to read the repo. A private repo looks "not found" to a token that cannot. The narrowest choice is a fine-grained token with only Contents: read on that repo, named by `token_file`. Anyone who can merge to that branch controls this host's config, which is root-equivalent: protect the branch |
+| Needs | A release with config sync and its systemd unit (`runner-warden update` installs both): the unit lets the service write its own config directory |
