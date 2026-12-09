@@ -4,14 +4,14 @@
 // --dry-run` already show, and carries out the few commands the host's own
 // cap allows. Without a link it does nothing.
 //
-// The link is made with a one-time code from the dashboard: the host makes
-// an Ed25519 key pair, sends the public half with the code, and gets back a
-// host token and the service's command-signing key. The protocol is in
+// The link is made with a one-time code from the dashboard: the host trades
+// it for a host token and a host key. The key signs every request the host
+// makes (HMAC-SHA256) and proves every command came from the service. The protocol is in
 // docs/cloud-protocol.md.
 package cloudlink
 
 import (
-	"crypto/ed25519"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,8 +47,7 @@ type Link struct {
 	Workspace     string    `json:"workspace"`
 	WorkspaceName string    `json:"workspace_name,omitempty"`
 	Token         string    `json:"token"`
-	PrivateKey    []byte    `json:"private_key"` // ed25519 seed + public key
-	ServerKey     []byte    `json:"server_key"`  // verifies commands
+	Key           string    `json:"key"` // hex; signs requests, checks commands
 	LinkedAt      time.Time `json:"linked_at"`
 	// Revoked is set when the service refused the token: the agent stops
 	// until the host is linked again.
@@ -85,12 +84,16 @@ func (l *Link) valid() error {
 	switch {
 	case l.Server == "" || l.HostID == "" || l.Token == "":
 		return errors.New("incomplete link")
-	case len(l.PrivateKey) != ed25519.PrivateKeySize:
+	case !validKey(l.Key):
 		return errors.New("bad host key")
-	case len(l.ServerKey) != ed25519.PublicKeySize:
-		return errors.New("bad server key")
 	}
 	return nil
+}
+
+// validKey wants at least 32 bytes, as hex.
+func validKey(k string) bool {
+	b, err := hex.DecodeString(k)
+	return err == nil && len(b) >= 32
 }
 
 // configPath is the instance's config; tests point it elsewhere.

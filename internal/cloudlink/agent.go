@@ -3,9 +3,6 @@ package cloudlink
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -276,14 +273,13 @@ func (a *Agent) report(ctx context.Context, l *Link) (time.Duration, error) {
 }
 
 func (a *Agent) pollLoop(ctx context.Context, l *Link) error {
-	serverKey := ed25519.PublicKey(l.ServerKey)
 	for {
 		var resp CommandsResponse
 		if err := a.call(ctx, l, http.MethodGet, PathCommands+"?wait="+strconv.Itoa(int(pollWait.Seconds())), nil, &resp); err != nil {
 			return err
 		}
 		for _, c := range resp.Commands {
-			res := a.handle(ctx, serverKey, l.HostID, c)
+			res := a.handle(ctx, l.Key, l.HostID, c)
 			if res == nil {
 				continue // already ran
 			}
@@ -295,7 +291,7 @@ func (a *Agent) pollLoop(ctx context.Context, l *Link) error {
 }
 
 // handle verifies and runs one command; nil for a repeat.
-func (a *Agent) handle(ctx context.Context, serverKey ed25519.PublicKey, hostID string, c Command) *Result {
+func (a *Agent) handle(ctx context.Context, key, hostID string, c Command) *Result {
 	now := a.now()
 	a.mu.Lock()
 	for id, exp := range a.seen {
@@ -308,7 +304,7 @@ func (a *Agent) handle(ctx context.Context, serverKey ed25519.PublicKey, hostID 
 	if dup {
 		return nil
 	}
-	if err := c.verify(serverKey, hostID, now); err != nil {
+	if err := c.verify(key, hostID, now); err != nil {
 		a.Log.Warn("cloud command refused", "id", c.ID, "action", c.Action, "error", err.Error())
 		return &Result{CommandID: c.ID, Refused: true, Error: err.Error()}
 	}
@@ -350,11 +346,10 @@ func (a *Agent) call(ctx context.Context, l *Link, method, path string, in, out 
 	if u, err := url.Parse(path); err == nil {
 		sigPath = u.Path
 	}
-	sig := ed25519.Sign(ed25519.PrivateKey(l.PrivateKey), RequestSigningBytes(method, sigPath, ts, body))
 	req.Header.Set("Authorization", "Bearer "+l.Token)
 	req.Header.Set(HeaderHost, l.HostID)
 	req.Header.Set(HeaderTime, strconv.FormatInt(ts, 10))
-	req.Header.Set(HeaderSignature, base64.StdEncoding.EncodeToString(sig))
+	req.Header.Set(HeaderSignature, Sign(l.Key, RequestSigningBytes(method, sigPath, ts, body)))
 	req.Header.Set("User-Agent", "runner-warden/"+a.Version)
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -390,15 +385,11 @@ func (a *Agent) Link(ctx context.Context, server, code, name string) (Info, erro
 	if u, err := url.Parse(server); err != nil || u.Host == "" || (u.Scheme != "https" && !localhost(u.Hostname())) {
 		return Info{}, fmt.Errorf("server %q: want an https:// address", server)
 	}
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return Info{}, err
-	}
 	hostname, _ := os.Hostname()
 	if name == "" {
 		name = a.Instance
 	}
-	body, _ := json.Marshal(EnrolRequest{Code: code, Name: name, Hostname: hostname, PublicKey: base64.StdEncoding.EncodeToString(pub),
+	body, _ := json.Marshal(EnrolRequest{Code: code, Name: name, Hostname: hostname,
 		Version: a.Version, OS: runtime.GOOS, Arch: runtime.GOARCH})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server+PathEnrol, bytes.NewReader(body))
 	if err != nil {
@@ -423,12 +414,11 @@ func (a *Agent) Link(ctx context.Context, server, code, name string) (Info, erro
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&er); err != nil {
 		return Info{}, fmt.Errorf("enrol: %w", err)
 	}
-	sk, err := base64.StdEncoding.DecodeString(er.ServerKey)
-	if err != nil || len(sk) != ed25519.PublicKeySize {
-		return Info{}, errors.New("enrol: the service sent no usable signing key")
+	if !validKey(er.Key) || er.HostID == "" || er.Token == "" {
+		return Info{}, errors.New("enrol: the service sent no usable host key")
 	}
 	l := Link{Server: server, HostID: er.HostID, HostName: name, Workspace: er.Workspace, WorkspaceName: er.WorkspaceName,
-		Token: er.Token, PrivateKey: priv, ServerKey: sk, LinkedAt: a.now().UTC()}
+		Token: er.Token, Key: er.Key, LinkedAt: a.now().UTC()}
 	if err := Save(a.Instance, l); err != nil {
 		return Info{}, err
 	}
