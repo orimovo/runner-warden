@@ -18,22 +18,26 @@ Version 1.
 
 1. In the dashboard, *Add host* gives a one-time code: 8 characters
    (shown as `ABCD-2345`), valid 15 minutes, tied to a workspace.
-2. `runner-warden cloud link ABCD-2345` makes an Ed25519 key pair and sends:
+2. `runner-warden cloud link ABCD-2345` sends:
 
    `POST /agent/v1/enrol`
    ```json
-   {"code":"ABCD2345","name":"home-ci","hostname":"ci-box","public_key":"<base64>",
-    "version":"v0.21.0","os":"linux","arch":"amd64"}
+   {"code":"ABCD2345","name":"home-ci","hostname":"ci-box","version":"v0.21.0","os":"linux","arch":"amd64"}
    ```
    `200` with
    ```json
    {"host_id":"h_…","workspace":"w_…","workspace_name":"orimovo","token":"<host token>",
-    "server_key":"<base64 ed25519 public key>"}
+    "key":"<host key: 64 hex characters>"}
    ```
    `404`/`410`/`401`/`403`: the code is unknown, used or expired.
 3. The daemon stores the link in `/etc/runner-warden/<instance>/cloud-link.json`
-   (mode 0600). The private key, the token and the pinned `server_key` never
-   leave the host except as signatures and the bearer header.
+   (mode 0600). The token and the key never leave the host except as the
+   bearer header and signatures.
+
+The service keeps only a hash of the token. It does not store the key: it
+derives it from a secret of its own and the host id (HMAC-SHA256 of the host
+id under `HOST_KEY_SECRET`), so a copy of the service's database can neither
+act as a host nor sign a command.
 
 `https://` is required (plain `http://` only for localhost, for development).
 
@@ -43,7 +47,7 @@ Version 1.
 Authorization: Bearer <host token>
 X-RW-Host: <host_id>
 X-RW-Time: <unix seconds>
-X-RW-Signature: base64(ed25519_sign(host key, signing bytes))
+X-RW-Signature: hex(HMAC-SHA256(key, signing bytes))
 ```
 
 Signing bytes (UTF-8, `\n` separated):
@@ -56,9 +60,10 @@ rw-req-v1
 <hex sha256 of the body; of "" when there is none>
 ```
 
-The service checks the token, that the signature verifies with the key sent
-at enrolment, and that `X-RW-Time` is within 5 minutes. A token without the
-key is not enough to act as the host.
+The HMAC key is the key's hex text taken as bytes, as it is (64 ASCII
+bytes), not the decoded 32 bytes. The service checks the token, the
+signature, and that `X-RW-Time` is within 5 minutes. A token without the key
+is not enough to act as the host.
 
 `401`, `403` or `410` on any call means the link was revoked: the agent
 stops, marks the link revoked, and waits for `cloud link` again.
@@ -99,11 +104,12 @@ credentials, SSH keys, secrets in the config, job logs, job environment.
 
 ```json
 {"commands":[{"id":"cmd_…","host_id":"h_…","action":"cleanup",
-  "args":{"items":["home-ci/images"]},"actor":"kyle@…",
-  "issued_at":1796853600,"expires_at":1796853720,"signature":"<base64>"}]}
+  "args":"{\"items\":[\"home-ci/images\"]}","actor":"kyle@…",
+  "issued_at":1796853600,"expires_at":1796853720,"signature":"<hex>"}]}
 ```
 
-Each command is signed by the service's key (`server_key`) over:
+`args` is a JSON object written as text, so the bytes signed are the bytes
+sent. Each command is signed with the host's key, hex HMAC-SHA256 over:
 
 ```
 rw-cmd-v1
@@ -112,12 +118,12 @@ rw-cmd-v1
 <action>
 <issued_at>
 <expires_at>
-<hex sha256 of the args JSON bytes exactly as sent>
+<hex sha256 of the args text>
 ```
 
 The agent refuses (and reports as refused, changing nothing) a command that:
 
-- does not verify with the pinned `server_key`, or names another host;
+- does not verify with the host's key, or names another host;
 - lives longer than 2 minutes, has expired, or was issued more than a minute
   in the host's future;
 - was already run (by `id`);
@@ -161,6 +167,16 @@ be typed. Nothing in the `confirm` class ever runs automatically.
 ```
 
 `refused` means nothing was changed.
+
+## Test vectors
+
+With key `abab…ab` (`ab` 32 times):
+
+- Request `POST /agent/v1/report`, time `1796853600`, body `{"a":1}`:
+  `011431595532418d51264a7ddfbab8cb0efe6fbc0aee56527d584dbda71d3764`
+- Command `cmd_1` for `h_1`, action `drain`, args `{"on":true}`, issued
+  `1796853600`, expires `1796853720`:
+  `76fd80e0a4a42f685a2cde52704d4d47547f18897dee7e830e3106dc1523cbbe`
 
 ## Unlinking
 
