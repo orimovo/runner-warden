@@ -415,7 +415,7 @@ func diskFree(dir string) (free, size int64, err error) {
 	if err := syscall.Statfs(dir, &st); err != nil {
 		return 0, 0, err
 	}
-	return int64(st.Bavail) * int64(st.Bsize), int64(st.Blocks) * int64(st.Bsize), nil //nolint:unconvert // field types differ by OS
+	return int64(st.Bavail) * int64(st.Bsize), int64(st.Blocks) * int64(st.Bsize), nil //nolint:unconvert,gosec // block counts fit int64; field types differ by OS
 }
 
 func existingDir(dir string) string {
@@ -814,7 +814,7 @@ func (d *doc) dockerDisk() {
 	if err != nil {
 		return
 	}
-	defer dc.Close()
+	defer func() { _ = dc.Close() }()
 	ctx, cancel := context.WithTimeout(d.ctx, 5*time.Second)
 	info, err := dc.Info(ctx)
 	cancel()
