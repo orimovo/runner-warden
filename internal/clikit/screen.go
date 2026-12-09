@@ -1,4 +1,4 @@
-// Code synced from orimovo/standards@e45ccd948393 cli/go/clikit by cli/sync.sh. DO NOT EDIT.
+// Code synced from orimovo/standards@43a3bdf74369 cli/go/clikit by cli/sync.sh. DO NOT EDIT.
 
 package clikit
 
@@ -206,18 +206,21 @@ func (s *Screen) Run(cmd *exec.Cmd) (back bool, err error) {
 	signal.Notify(ints, os.Interrupt)
 	runErr := cmd.Run()
 	signal.Stop(ints)
-	// A live view leaves the alternate screen when it ends; be sure to be
-	// back on it, keeping what the command printed.
-	fmt.Fprint(s.p.Out, "\x1b[?1049h\x1b[?25l")
+	// Keep what the command printed on screen. (Re-entering the alternate
+	// screen here would clear it: ?1049h wipes the alternate buffer even
+	// when already on it, which left a blank page with only the footer.)
+	fmt.Fprint(s.p.Out, "\x1b[?25l")
 	if err := s.raw(); err != nil {
 		return false, err
 	}
 	foot := "enter back to the menu   q quit"
 	if runErr != nil {
+		msg := runErr.Error()
 		var exit *exec.ExitError
-		if !errors.As(runErr, &exit) {
-			foot = s.p.Paint(Palette.Danger, runErr.Error()) + "   " + foot
+		if errors.As(runErr, &exit) {
+			msg = fmt.Sprintf("failed (exit status %d): its error is above", exit.ExitCode())
 		}
+		foot = s.p.Paint(Palette.Danger, msg) + "   " + foot
 	}
 	for {
 		_, h := s.Size()

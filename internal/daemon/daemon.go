@@ -38,6 +38,7 @@ type Daemon struct {
 	sync    *configsync.Syncer
 	started func()
 	restart context.CancelCauseFunc
+	phase   string // what Run is doing before it takes jobs; "" once running
 	cfg     *config.Config
 	log     *slog.Logger
 	store   *store.Store
@@ -314,18 +315,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.mu.Lock()
 	d.restart = cancel
 	d.mu.Unlock()
-	for os, b := range d.backends {
-		if err := b.Prepare(ctx); err != nil {
-			return fmt.Errorf("prepare %s backend: %w", os, err)
-		}
-	}
-	if err := d.ensureScaleSets(ctx); err != nil {
-		return err
-	}
-	if err := d.restore(ctx); err != nil {
-		return fmt.Errorf("restore: %w", err)
-	}
-
+	// The control socket opens first, so the CLI answers while the backends
+	// are prepared: probing linked hosts can take minutes, and until now
+	// `status` said only that the socket did not exist.
 	group := d.cfg.ControlGroup
 	if _, err := user.LookupGroup(group); group != "" && err != nil {
 		// The service can't create it (/etc is read-only to it); the
@@ -337,7 +329,6 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("control socket: %w", err)
 	}
-	h := d.handlers()
 
 	var wg sync.WaitGroup
 	run := func(name string, f func(context.Context) error) {
@@ -349,7 +340,30 @@ func (d *Daemon) Run(ctx context.Context) error {
 			}
 		}()
 	}
-	run("control", func(ctx context.Context) error { return hookapi.Serve(ctx, hookapi.NewControlServer(h), ctrl) })
+	d.setStarting("preparing backends and probing linked hosts")
+	run("control", func(ctx context.Context) error {
+		return hookapi.Serve(ctx, hookapi.NewControlServer(d.controlHandlers()), ctrl)
+	})
+	fail := func(err error) error {
+		cancel(err)
+		wg.Wait()
+		return err
+	}
+	for os, b := range d.backends {
+		if err := b.Prepare(ctx); err != nil {
+			return fail(fmt.Errorf("prepare %s backend: %w", os, err))
+		}
+	}
+	d.setStarting("creating scale sets")
+	if err := d.ensureScaleSets(ctx); err != nil {
+		return fail(err)
+	}
+	d.setStarting("restoring runners")
+	if err := d.restore(ctx); err != nil {
+		return fail(fmt.Errorf("restore: %w", err))
+	}
+	d.setStarting("")
+
 	run("scheduler", d.sched.Run)
 	d.mu.Lock()
 	for _, l := range d.lanes {
@@ -390,6 +404,20 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	d.log.Info("daemon stopped")
 	return nil
+}
+
+// setStarting records what the daemon is doing before it takes jobs; ""
+// once it runs.
+func (d *Daemon) setStarting(phase string) {
+	d.mu.Lock()
+	d.phase = phase
+	d.mu.Unlock()
+}
+
+func (d *Daemon) startingPhase() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.phase
 }
 
 // ErrRestart ends Run when the daemon asked to be started again in place

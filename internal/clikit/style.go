@@ -1,4 +1,4 @@
-// Code synced from orimovo/standards@e45ccd948393 cli/go/clikit by cli/sync.sh. DO NOT EDIT.
+// Code synced from orimovo/standards@43a3bdf74369 cli/go/clikit by cli/sync.sh. DO NOT EDIT.
 
 package clikit
 
@@ -32,6 +32,17 @@ var Palette = struct {
 	Danger: Hex("ff6f59"),
 	Muted:  Hex("6b73a3"), // hints, units, secondary text
 	Strong: Hex("ffffff"),
+}
+
+// Brand is a tool's own accent and select colours, from its glass icon
+// (palette.json "products").
+type Brand struct{ Accent, Select string }
+
+// UseBrand sets the accent and select tokens to the tool's product colours.
+// Call it once at start, before drawing anything. The other tokens stay shared.
+func UseBrand(b Brand) {
+	Palette.Accent = Hex(b.Accent)
+	Palette.Select = Hex(b.Select)
 }
 
 func (p Profile) fg(c RGB) string {

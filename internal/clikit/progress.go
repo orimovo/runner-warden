@@ -1,4 +1,4 @@
-// Code synced from orimovo/standards@e45ccd948393 cli/go/clikit by cli/sync.sh. DO NOT EDIT.
+// Code synced from orimovo/standards@43a3bdf74369 cli/go/clikit by cli/sync.sh. DO NOT EDIT.
 
 package clikit
 
@@ -70,7 +70,7 @@ func (b *Bar) Done(note string) {
 	}
 	b.done = true
 	if b.live() {
-		fmt.Fprintf(b.p.Out, "\r\x1b[2K  %s  %s %s\n", pad(b.label, 10), b.cells(1), b.p.Paint(Palette.OK, note))
+		fmt.Fprintf(b.p.Out, "\x1b[2K\x1b[G  %s  %s %s\n", pad(b.label, 10), b.cells(1), b.p.Paint(Palette.OK, note))
 		return
 	}
 	fmt.Fprintf(b.p.Out, "  %s %s %s\n", b.p.Mark("ok"), b.label, note)
@@ -85,7 +85,7 @@ func (b *Bar) Fail(note string) {
 	}
 	b.done = true
 	if b.live() {
-		fmt.Fprint(b.p.Out, "\r\x1b[2K")
+		fmt.Fprint(b.p.Out, "\x1b[2K\x1b[G")
 	}
 	fmt.Fprintf(b.p.Out, "  %s %s %s\n", b.p.Mark("fail"), b.label, b.p.Paint(Palette.Danger, note))
 }
@@ -119,7 +119,7 @@ func (b *Bar) draw(first bool) {
 			info += "  " + b.p.Paint(Palette.Muted, Size(int64(float64(b.cur)/el))+"/s")
 		}
 	}
-	fmt.Fprintf(b.p.Out, "\r\x1b[2K  %s  %s %s", pad(b.label, 10), b.cells(f), info)
+	fmt.Fprintf(b.p.Out, "\x1b[2K\x1b[G  %s  %s %s", pad(b.label, 10), b.cells(f), info)
 }
 
 // cells is the 20-cell bar itself.
@@ -140,6 +140,7 @@ type Spinner struct {
 	msg  string
 	stop chan struct{}
 	wg   sync.WaitGroup
+	once sync.Once
 }
 
 // Spin starts a spinner. On a non-terminal it prints the message once.
@@ -153,13 +154,14 @@ func Spin(p Profile, msg string) *Spinner {
 	if !p.Unicode {
 		frames = []string{"|", "/", "-", "\\"}
 	}
+	line := Cut(msg, max(p.Width-5, 10)) // a wrapped line could not be redrawn in place
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 		t := time.NewTicker(100 * time.Millisecond)
 		defer t.Stop()
 		for i := 0; ; i++ {
-			fmt.Fprintf(p.Out, "\r\x1b[2K  %s %s", p.Paint(Palette.Accent, frames[i%len(frames)]), msg)
+			fmt.Fprintf(p.Out, "\x1b[2K\x1b[G  %s %s", p.Paint(Palette.Accent, frames[i%len(frames)]), line)
 			select {
 			case <-s.stop:
 				return
@@ -170,12 +172,15 @@ func Spin(p Profile, msg string) *Spinner {
 	return s
 }
 
-// Stop ends the spinner and prints the outcome with an ok or fail mark.
+// Stop ends the spinner and prints the outcome with an ok or fail mark. It
+// may be called again to print more outcomes under the first.
 func (s *Spinner) Stop(ok bool, note string) {
 	if s.p.TTY {
-		close(s.stop)
-		s.wg.Wait()
-		fmt.Fprint(s.p.Out, "\r\x1b[2K")
+		s.once.Do(func() {
+			close(s.stop)
+			s.wg.Wait()
+			fmt.Fprint(s.p.Out, "\x1b[2K\x1b[G")
+		})
 	}
 	mark := s.p.Mark("ok")
 	if !ok {

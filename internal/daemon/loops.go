@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"sync"
@@ -583,11 +584,15 @@ type RunnerStatus struct {
 
 // StatusReport is what `runner-warden status` shows.
 type StatusReport struct {
-	Instance  string           `json:"instance"`
-	Version   string           `json:"version,omitempty"` // the service's runner-warden release
-	Prefix    string           `json:"prefix"`
-	HostID    string           `json:"host_id"`
-	Hostname  string           `json:"hostname,omitempty"` // this machine, where Linux runners run
+	Instance string `json:"instance"`
+	Version  string `json:"version,omitempty"` // the service's runner-warden release
+	Prefix   string `json:"prefix"`
+	HostID   string `json:"host_id"`
+	Hostname string `json:"hostname,omitempty"` // this machine, where Linux runners run
+	// Starting is what the service is doing before it takes jobs (probing
+	// linked hosts can take minutes); "" once it runs. Only the fields
+	// above are filled while it is set.
+	Starting  string           `json:"starting,omitempty"`
 	Scheduler scheduler.Status `json:"scheduler"`
 	Runners   []RunnerStatus   `json:"runners"`
 	VMsUp     map[string]int64 `json:"vms_up,omitempty"`
@@ -617,6 +622,50 @@ type StatusReport struct {
 	ConfigSync *configsync.Status `json:"config_sync,omitempty"`
 	// GitHubLink is the GitHub account linked in the wizard (no token).
 	GitHubLink *ghlink.Info `json:"github_link,omitempty"`
+}
+
+// errStarting answers control requests that need the running daemon.
+var errStarting = errors.New("the service is still starting")
+
+// controlHandlers are the CLI's handlers. While the daemon starts, status
+// answers with what it is doing, and requests that need the backends or
+// the scheduler running are refused with errStarting.
+func (d *Daemon) controlHandlers() hookapi.Handlers {
+	h := d.handlers()
+	status, drain, kill, cleanup, mac := h.Status, h.Drain, h.Kill, h.Cleanup, h.MacCleanup
+	h.Status = func(ctx context.Context) (any, error) {
+		if phase := d.startingPhase(); phase != "" {
+			rep := StatusReport{Instance: d.cfg.Instance, Version: Version, Prefix: d.cfg.Prefix, HostID: d.hostID, Starting: phase}
+			rep.Hostname, _ = os.Hostname()
+			return rep, nil
+		}
+		return status(ctx)
+	}
+	h.Drain = func(on bool) error {
+		if d.startingPhase() != "" {
+			return errStarting
+		}
+		return drain(on)
+	}
+	h.Kill = func(ctx context.Context, name string) error {
+		if d.startingPhase() != "" {
+			return errStarting
+		}
+		return kill(ctx, name)
+	}
+	h.Cleanup = func(ctx context.Context, req hookapi.CleanupRequest) hookapi.CleanupResponse {
+		if d.startingPhase() != "" {
+			return hookapi.CleanupResponse{Error: errStarting.Error()}
+		}
+		return cleanup(ctx, req)
+	}
+	h.MacCleanup = func(ctx context.Context, req hookapi.MacCleanupRequest) hookapi.MacCleanupResponse {
+		if d.startingPhase() != "" {
+			return hookapi.MacCleanupResponse{Error: errStarting.Error()}
+		}
+		return mac(ctx, req)
+	}
+	return h
 }
 
 func (d *Daemon) handlers() hookapi.Handlers {
