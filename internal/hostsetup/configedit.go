@@ -5,6 +5,7 @@ package hostsetup
 
 import (
 	"fmt"
+	"github.com/docker/go-units"
 	"regexp"
 	"slices"
 	"strconv"
@@ -43,6 +44,7 @@ type Host struct {
 	SSHUser       string
 	Targets       []string
 	MaxConcurrent int    // linux, wsl, windows
+	MemoryBudget  int64  // linux, wsl; 0 = not checked
 	Exec          string // linux, wsl
 	VM            string // macos
 	GuestUID      int    // macos
@@ -68,6 +70,9 @@ func (h Host) Block() string {
 	}
 	if h.MaxConcurrent > 0 {
 		fmt.Fprintf(&b, "max_concurrent = %d\n", h.MaxConcurrent)
+	}
+	if h.MemoryBudget > 0 {
+		fmt.Fprintf(&b, "memory_budget = %s\n", quote(units.BytesSize(float64(h.MemoryBudget))))
 	}
 	if h.VM != "" {
 		fmt.Fprintf(&b, "vm = %s\n", quote(h.VM))

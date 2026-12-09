@@ -164,13 +164,26 @@ type Options struct {
 	HostUp func(name string) bool
 }
 
-// RemoteHost is a machine that runs up to Slots jobs of its OS at once for
-// the targets Serves accepts.
+// RemoteHost is a machine that runs jobs of its OS for the targets Serves
+// accepts: up to Slots at once, and, when Mem is set, only as many as fit in
+// Mem by their memory cost (the same cost a job reserves on this host:
+// [[cost]] rule, else learned peaks, else default_job_mem, plus the runner
+// overhead).
 type RemoteHost struct {
 	Name   string
 	OS     core.OS // default Linux
-	Slots  int
+	Slots  int     // jobs at once; 0 = no cap (only with Mem set)
+	Mem    int64   // memory budget for its jobs, bytes; 0 = not checked
 	Serves func(core.Target) bool
+}
+
+// HostUsage is one remote host's share in Status.
+type HostUsage struct {
+	Name     string `json:"name"`
+	Runners  int    `json:"runners"`
+	Slots    int    `json:"slots,omitempty"`
+	Reserved int64  `json:"reserved"`         // memory cost of its runners' jobs
+	Budget   int64  `json:"budget,omitempty"` // 0 = memory not checked
 }
 
 // OptionsFromConfig fills the config-driven fields. lanes lists every lane the
@@ -311,6 +324,7 @@ type Status struct {
 	Parked   int             `json:"parked"`
 	Held     int             `json:"held"`
 	Lanes    []LaneStatus    `json:"lanes"`
+	Hosts    []HostUsage     `json:"hosts,omitempty"`
 }
 
 // RestoredRunner is a runner found in the store/backends at startup.

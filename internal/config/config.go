@@ -349,10 +349,16 @@ type LinuxHost struct {
 	// Exec prefixes every command so it runs as root on the Linux side;
 	// default "sudo -n". For WSL behind Windows OpenSSH: "wsl -d Ubuntu -u
 	// root --".
-	Exec          string   `toml:"exec"`
-	Binary        string   `toml:"binary"`         // default /usr/local/bin/runner-warden
-	MaxConcurrent int      `toml:"max_concurrent"` // jobs at once; default 2
-	Targets       []string `toml:"targets"`        // owners or owner/repo; ["*"] for any
+	Exec   string `toml:"exec"`
+	Binary string `toml:"binary"` // default /usr/local/bin/runner-warden
+	// MaxConcurrent caps jobs at once; default 2, or no cap when
+	// MemoryBudget is set.
+	MaxConcurrent int `toml:"max_concurrent"`
+	// MemoryBudget is the memory jobs may use on the host: it takes as many
+	// jobs as fit by their memory cost ([[cost]] mem, else learned peaks,
+	// else default_job_mem, plus runner_overhead). 0 = not checked.
+	MemoryBudget Size     `toml:"memory_budget"`
+	Targets      []string `toml:"targets"` // owners or owner/repo; ["*"] for any
 }
 
 // SSHAddr is the host's address with the port filled in.
@@ -767,7 +773,7 @@ func (c *Config) ApplyDefaults() {
 		def(&h.SSHUser, "root")
 		def(&h.Exec, "sudo -n")
 		def(&h.Binary, "/usr/local/bin/runner-warden")
-		if h.MaxConcurrent == 0 {
+		if h.MaxConcurrent == 0 && h.MemoryBudget == 0 {
 			h.MaxConcurrent = 2
 		}
 	}
@@ -961,6 +967,9 @@ func (c *Config) Validate() error {
 		}
 		if h.MaxConcurrent < 0 {
 			add("linux.host %q: max_concurrent must not be negative", h.Name)
+		}
+		if h.MemoryBudget < 0 {
+			add("linux.host %q: memory_budget must not be negative", h.Name)
 		}
 		if !strings.HasPrefix(h.Binary, "/") || strings.ContainsAny(h.Binary, " '\"$`\\") {
 			add("linux.host %q: binary must be an absolute path without spaces or quotes", h.Name)

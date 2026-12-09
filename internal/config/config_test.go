@@ -161,7 +161,15 @@ func TestLinuxHosts(t *testing.T) {
 	if c.Linux.SSHKeyFile != c.Windows.SSHKeyFile || !h.Serves(core.Target{Owner: "o", Repo: "r"}) || h.Serves(core.Target{Owner: "x"}) {
 		t.Fatalf("key %s / serves", c.Linux.SSHKeyFile)
 	}
+	c, err = Load(write(t, base+"[[linux.host]]\nname=\"pc\"\naddress=\"pc\"\ntargets=[\"*\"]\nmemory_budget=\"28GiB\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := c.Linux.Hosts[0]; h.MemoryBudget != 28<<30 || h.MaxConcurrent != 0 {
+		t.Fatalf("a memory budget leaves jobs uncapped: %+v", h)
+	}
 	for name, s := range map[string]string{
+		"neg memory": "[[linux.host]]\nname=\"pc\"\naddress=\"pc\"\ntargets=[\"*\"]\nmemory_budget=\"-1GiB\"\n",
 		"no address": "[[linux.host]]\nname=\"pc\"\ntargets=[\"*\"]\n",
 		"no targets": "[[linux.host]]\nname=\"pc\"\naddress=\"pc\"\n",
 		"bad binary": "[[linux.host]]\nname=\"pc\"\naddress=\"pc\"\ntargets=[\"*\"]\nbinary=\"rw; rm\"\n",
