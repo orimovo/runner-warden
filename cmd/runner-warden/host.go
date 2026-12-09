@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/docker/go-units"
 	"io"
 	"os"
 	"os/exec"
@@ -32,6 +33,7 @@ func hostCmd() *cobra.Command {
 
 type hostAddFlags struct {
 	kind, address, user, name, targets, distro, vm, tart string
+	memory                                               string
 	jobs                                                 int
 	yes, noRestart                                       bool
 }
@@ -93,7 +95,8 @@ func hostAddCmd() *cobra.Command {
 	fl.StringVar(&f.distro, "distro", "", "WSL distro (wsl)")
 	fl.StringVar(&f.vm, "vm", "", "tart VM (macos)")
 	fl.StringVar(&f.tart, "tart", "/opt/homebrew/bin/tart", "tart binary on the Mac (macos)")
-	fl.IntVar(&f.jobs, "jobs", 0, "jobs at once (linux, wsl: default 2; windows: default 1)")
+	fl.IntVar(&f.jobs, "jobs", -1, "jobs at once (linux, wsl: 0 = as many as fit in --memory-budget, default 2 without one; windows: default 1)")
+	fl.StringVar(&f.memory, "memory-budget", "", "memory jobs may use on the machine, e.g. 28GiB, or none to count jobs only (linux, wsl; default: its RAM minus 2 GiB)")
 	fl.BoolVar(&f.yes, "yes", false, "accept defaults and every fix without asking")
 	fl.BoolVar(&f.noRestart, "no-restart", false, "edit the config only; restart the service yourself")
 	return c
@@ -332,21 +335,52 @@ func (w *hostWizard) run(ctx context.Context) error {
 	if len(h.Targets) == 0 {
 		return errors.New("it must serve at least one org or repo")
 	}
-	if k == hostsetup.KindLinux || k == hostsetup.KindWSL || k == hostsetup.KindWindows {
-		def := 2
-		if k == hostsetup.KindWindows {
-			def = 1
+	if k == hostsetup.KindLinux || k == hostsetup.KindWSL {
+		budget, err := w.memoryBudget(ctx, c, h.Exec)
+		if err != nil {
+			return err
 		}
-		if w.f.jobs > 0 {
+		h.MemoryBudget = budget
+	}
+	if k == hostsetup.KindLinux || k == hostsetup.KindWSL || k == hostsetup.KindWindows {
+		def, least, q := 2, 1, "Jobs at once"
+		switch {
+		case k == hostsetup.KindWindows:
+			def = 1
+		case h.MemoryBudget > 0:
+			def, least, q = 0, 0, "Jobs at once (0 = as many as fit in memory)"
+		}
+		if w.f.jobs >= least {
 			def = w.f.jobs
 		}
-		n, err := strconv.Atoi(w.ask("Jobs at once", "", strconv.Itoa(def)))
-		if err != nil || n < 1 {
-			return errors.New("jobs at once must be a positive number")
+		n, err := strconv.Atoi(w.ask(q, "", strconv.Itoa(def)))
+		if err != nil || n < least {
+			return fmt.Errorf("jobs at once must be a number of at least %d", least)
 		}
 		h.MaxConcurrent = n
 	}
 	return w.save(ctx, h)
+}
+
+// memoryBudget asks how much of the machine's memory its jobs may use; jobs
+// are then placed there by their memory cost. 0 = count jobs only.
+func (w *hostWizard) memoryBudget(ctx context.Context, c hostsetup.Commander, exec string) (int64, error) {
+	def := "none"
+	if total, err := hostsetup.MemTotal(ctx, c, exec); err == nil {
+		def = units.BytesSize(float64(hostsetup.SuggestedMemoryBudget(total)))
+		fmt.Fprintf(w.out, "It has %s of RAM. Jobs fill the memory budget by their expected memory (learned from past runs); keep the rest for the system.\n", units.BytesSize(float64(total)))
+	} else {
+		fmt.Fprintf(w.out, "! could not read its RAM: %v\n", err)
+	}
+	a := strings.TrimSpace(w.ask("Memory jobs may use (none = count jobs only)", w.f.memory, def))
+	if a == "" || strings.EqualFold(a, "none") || a == "0" {
+		return 0, nil
+	}
+	v, err := units.RAMInBytes(a)
+	if err != nil || v <= 0 {
+		return 0, fmt.Errorf("memory budget %q: use a size such as 28GiB, or none", a)
+	}
+	return v, nil
 }
 
 // keyStep shows what to run on the machine so it trusts our key.

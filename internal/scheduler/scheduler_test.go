@@ -861,7 +861,7 @@ func TestRestoredHostRunnerReservesNothing(t *testing.T) {
 	}
 	// Its slot is taken: an overflow job waits for it.
 	h.s.locked(func() {
-		if got := h.s.freeHost(lane("a", 2)); got != "" {
+		if got := h.s.freeHost(&jobRec{lane: lane("a", 2)}); got != "" {
 			t.Errorf("slot should be used, got %q", got)
 		}
 	})

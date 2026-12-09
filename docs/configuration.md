@@ -107,7 +107,8 @@ name = "pc-wsl"
 address = "pc.example.ts.net"    # host or host:port (default 22)
 ssh_user = "me"                  # default root; key: linux.ssh_key_file (default windows.ssh_key_file)
 exec = "wsl -d Ubuntu -u root --"  # runs commands as root there; default "sudo -n"
-max_concurrent = 2               # jobs at once
+memory_budget = "28GiB"          # memory its jobs may use: it takes as many as fit by their memory cost
+# max_concurrent = 4             # optional job cap on top; default 2 without memory_budget, none with it
 targets = ["my-org"]
 
 [macos]                          # macOS jobs, in tart VMs on separate Macs
@@ -177,7 +178,7 @@ A `[[windows.host]]` runs Windows jobs on another machine, like a VM that is alw
 | `windows` | Run the shown PowerShell once, elevated | installs the baseline and runner files over SSH |
 | `macos` | Turn on Remote Login, add the shown key | picks a running tart VM; guest agent, Xcode, guest uid |
 
-Every question has a flag (`--kind --address --user --name --targets --distro --vm --jobs`); `--yes` takes defaults and accepts fixes, `--no-restart` leaves the restart to you. `runner-warden host list` shows linked machines.
+Every question has a flag (`--kind --address --user --name --targets --distro --vm --memory-budget --jobs`); `--yes` takes defaults and accepts fixes, `--no-restart` leaves the restart to you. `runner-warden host list` shows linked machines.
 
 ## Linux hosts
 
@@ -186,8 +187,10 @@ A `[[linux.host]]` takes Linux jobs this host cannot fit. It runs the same Docke
 | Aspect | Behaviour |
 |---|---|
 | Needs | SSH to the machine, Docker Engine and systemd there, root through `exec`. runner-warden installs its own binary at `binary` (default `/usr/local/bin/runner-warden`) and replaces it after every update |
-| Routing | This host first. A job goes to a host only when this host's memory or CPU budget (or `max_runners`) cannot fit it, a reachable host serving its target has a free slot, and its rule is not `local` |
-| Budget | Host jobs reserve none of this host's memory or CPU; `max_concurrent` caps them. The host's own memory is not checked |
+| Routing | This host first. A job goes to a host only when this host's memory or CPU budget (or `max_runners`) cannot fit it, a reachable host serving its target has room for it, and its rule is not `local`. Hosts are tried in config order |
+| Budget | Host jobs reserve none of this host's memory or CPU. With `memory_budget` a host takes jobs until their memory costs fill it, the same cost a job reserves here: its `[[cost]]` `mem`, else the p90 of its learned peaks plus 15%, else `default_job_mem`, plus `runner_overhead`. Two 7 GiB jobs never land together on a 12 GiB budget, while several small ones fill the gaps. `max_concurrent` caps the job count on top (default 2 without a budget, no cap with one) |
+| Fairness | Once a job that could go to a host has waited past `reserve_after` without room there, only light jobs (`light_threshold`) may take that host before it, so small jobs cannot keep a heavy one off for good. A job bigger than the whole budget runs there alone |
+| Limits | The budget is planned memory, not a cgroup cap. GitHub gives a lane's job to any idle runner of its scale set and host runners have no job hook to hold one back, so a runner can take a heavier job than it was started for; the host then counts the heavier job, logs `remote host over its memory budget` when that overshoots, and takes no more until it fits again. Leave some RAM (and swap) outside the budget for that. `runner-warden status` shows each host's reserved memory of its budget |
 | Per job | Ephemeral JIT runner with its Docker proxy, caches (`[[cache]]` paths, created there) and per-job image (falls back to the default when the host cannot pull it). No job hooks, no persistent containers |
 | Outages | Probed every minute. A host that stops answering takes no new jobs; its runners stay tracked for 15 minutes, then count as gone |
 | WSL | Behind Windows OpenSSH use `exec = "wsl -d <distro> -u root --"`. Install Docker Engine inside the distro (`apt install docker.io`, systemd on in `/etc/wsl.conf`), not Docker Desktop. WSL stops a distro with no session attached: keep one, e.g. a startup task running `wsl.exe -d <distro> -u root -- sleep infinity` |

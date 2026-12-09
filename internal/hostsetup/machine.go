@@ -76,6 +76,27 @@ systemctl enable --now docker`)
 	return checks
 }
 
+// MemTotal reads a Linux machine's (or WSL distro's) RAM through exec, in
+// bytes.
+func MemTotal(ctx context.Context, c Commander, exec string) (int64, error) {
+	out, err := sh(ctx, c, exec, `grep '^MemTotal:' /proc/meminfo`)
+	if err != nil {
+		return 0, err
+	}
+	var kb int64
+	if _, err := fmt.Sscanf(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(out), "MemTotal:")), "%d", &kb); err != nil || kb <= 0 {
+		return 0, fmt.Errorf("unreadable MemTotal: %q", strings.TrimSpace(out))
+	}
+	return kb * 1024, nil
+}
+
+// SuggestedMemoryBudget is what a linked Linux machine can give its jobs: its
+// RAM minus 2 GiB for the system, in whole GiB, at least 2 GiB.
+func SuggestedMemoryBudget(total int64) int64 {
+	const gib = 1 << 30
+	return max((total-2*gib)/gib*gib, 2*gib)
+}
+
 // decodeUTF16 decodes wsl.exe's UTF-16LE output (it also passes plain text).
 func decodeUTF16(s string) string {
 	b := []byte(s)

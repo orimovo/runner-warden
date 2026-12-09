@@ -625,6 +625,9 @@ func (s *Scheduler) onStarted(lk LaneKey, j core.Job) {
 	} else {
 		rr.parked = true // waits in the hook until the ledger grants the rest
 	}
+	if rr.host != "" {
+		s.warnHostOver(rr)
+	}
 	s.log.info("job started", "job", rec.id, "runner", name, "parked", rr.parked)
 }
 
@@ -1396,7 +1399,7 @@ func (s *Scheduler) tryGrant(c cand, oldest *admission.Waiter, claimed bool) boo
 	}
 	host := ""
 	if !rec.local {
-		host = s.freeHost(rec.lane)
+		host = s.freeHost(rec)
 	}
 	if host == "" {
 		return false
@@ -1439,7 +1442,7 @@ func (s *Scheduler) grantPinned(rec *jobRec, tok string, blocked bool) bool {
 		s.startRunner(rec, tok, s.seq, res, false, vmKey, "")
 		return true
 	}
-	if !s.hostOK(rec.machine, rec.lane) {
+	if !s.hostOK(rec.machine, rec) {
 		return false
 	}
 	s.led.Force(tok, admission.Request{})
@@ -1462,47 +1465,134 @@ func (s *Scheduler) pinnedRemote(r *jobRec) bool {
 	return remote
 }
 
-// hostOK reports whether remote host name serves lk and has a free slot now.
-func (s *Scheduler) hostOK(name string, lk LaneKey) bool {
+// hostOK reports whether remote host name serves rec's lane and can take
+// rec now.
+func (s *Scheduler) hostOK(name string, rec *jobRec) bool {
 	for _, h := range s.o.LinuxHosts {
 		if h.Name == name {
-			return s.hostFree(h, lk)
+			return s.hostFree(h, rec) && !s.hostHeld(h, rec)
 		}
 	}
 	return false
 }
 
-// freeHost is the first reachable remote host with a free slot serving the
-// lane's target, or "".
-func (s *Scheduler) freeHost(lk LaneKey) string {
+// freeHost is the first reachable remote host, in config order, serving the
+// lane's target that can take rec now, or "".
+func (s *Scheduler) freeHost(rec *jobRec) string {
 	for _, h := range s.o.LinuxHosts {
-		if s.hostFree(h, lk) {
+		if s.hostFree(h, rec) && !s.hostHeld(h, rec) {
 			return h.Name
 		}
 	}
 	return ""
 }
 
-// hostFree reports whether h runs lk's OS and target, is reachable and has a
-// free slot.
-func (s *Scheduler) hostFree(h RemoteHost, lk LaneKey) bool {
+// hostServes reports whether h runs lk's OS and target.
+func hostServes(h RemoteHost, lk LaneKey) bool {
 	os := h.OS
 	if os == "" {
 		os = core.Linux
 	}
-	if os != lk.OS || (h.Serves != nil && !h.Serves(lk.Target)) {
-		return false
+	return os == lk.OS && (h.Serves == nil || h.Serves(lk.Target))
+}
+
+// hostCharge is the memory a runner on a remote host counts against that
+// host's budget: its job's full cost, or the runner overhead while it has
+// none. It follows the job the runner actually took, which GitHub may swap.
+func (s *Scheduler) hostCharge(rr *runnerRec) int64 {
+	if rr.job != nil {
+		return s.fullReq(rr.job).Mem
 	}
-	used := 0
+	return s.o.RunnerOverhead
+}
+
+// hostLoad counts the runners on host name and the memory they hold there.
+func (s *Scheduler) hostLoad(name string) (runners int, mem int64) {
 	for _, rr := range s.runners {
-		if rr.host == h.Name {
-			used++
+		if rr.host == name {
+			runners++
+			mem += s.hostCharge(rr)
 		}
 	}
-	if used >= h.Slots {
+	return runners, mem
+}
+
+// hostRoom reports whether a job needing need bytes fits on h next to what
+// already runs there. A job larger than the whole budget runs only alone, so
+// it is never stuck for good.
+func hostRoom(h RemoteHost, runners int, used, need int64) bool {
+	if h.Slots > 0 && runners >= h.Slots {
+		return false
+	}
+	if h.Mem <= 0 {
+		return true
+	}
+	if need > h.Mem {
+		return runners == 0
+	}
+	return used+need <= h.Mem
+}
+
+// hostFree reports whether h serves rec's lane, is reachable, and has a free
+// slot and the memory for rec.
+func (s *Scheduler) hostFree(h RemoteHost, rec *jobRec) bool {
+	if !hostServes(h, rec.lane) {
+		return false
+	}
+	n, used := s.hostLoad(h.Name)
+	if !hostRoom(h, n, used, s.fullReq(rec).Mem) {
 		return false
 	}
 	return s.o.HostUp == nil || s.o.HostUp(h.Name)
+}
+
+// hostHeld is the anti-starvation rule for a host with a memory budget: once
+// a job that could go to h has waited past ReserveAfter without room there,
+// only light jobs may take h before it, so small jobs cannot keep a heavy one
+// off the host for good.
+func (s *Scheduler) hostHeld(h RemoteHost, rec *jobRec) bool {
+	if h.Mem <= 0 || rec.cost <= s.o.LightThreshold {
+		return false
+	}
+	now := s.now()
+	n, used := s.hostLoad(h.Name)
+	for _, o := range s.heads() {
+		if o == rec || o.local || !hostServes(h, o.lane) || (o.machine != "" && o.machine != h.Name) {
+			continue
+		}
+		if !o.age.Before(rec.age) || now.Sub(o.age) <= s.o.ReserveAfter || s.ruleFull(o) {
+			continue
+		}
+		if !hostRoom(h, n, used, s.fullReq(o).Mem) {
+			return true
+		}
+	}
+	return false
+}
+
+// hostUsage reports each remote host's runners and the memory their jobs
+// hold there, in config order.
+func (s *Scheduler) hostUsage() []HostUsage {
+	out := make([]HostUsage, 0, len(s.o.LinuxHosts))
+	for _, h := range s.o.LinuxHosts {
+		n, mem := s.hostLoad(h.Name)
+		out = append(out, HostUsage{Name: h.Name, Runners: n, Slots: h.Slots, Reserved: mem, Budget: h.Mem})
+	}
+	return out
+}
+
+// warnHostOver logs when the job a remote runner took pushes its host past
+// its memory budget: GitHub hands a lane's jobs to any of its idle runners,
+// and a host runner has no job hook to hold a heavier one back.
+func (s *Scheduler) warnHostOver(rr *runnerRec) {
+	for _, h := range s.o.LinuxHosts {
+		if h.Name != rr.host || h.Mem <= 0 {
+			continue
+		}
+		if n, used := s.hostLoad(h.Name); used > h.Mem && n > 1 {
+			s.log.warn("remote host over its memory budget", "host", h.Name, "used", used, "budget", h.Mem, "job", rr.job.id, "runner", rr.name)
+		}
+	}
 }
 
 // reserveRunner reserves tok and, on a VM-managed lane with no suitable VM up,
@@ -1767,6 +1857,7 @@ func (s *Scheduler) Snapshot() Status {
 		}
 		st.Lanes = append(st.Lanes, ls)
 	}
+	st.Hosts = s.hostUsage()
 	return st
 }
 

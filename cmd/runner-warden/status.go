@@ -157,6 +157,17 @@ func machineOf(rep daemon.StatusReport, r daemon.RunnerStatus) string {
 
 // renderStatus prints the status tables. Lanes without jobs are summarised
 // in one line so busy lanes stay readable.
+// hostReserved is the RESERVED cell of a linked host: the memory its jobs
+// hold of its memory_budget, or "-" when it has none.
+func hostReserved(s scheduler.Status, name string) string {
+	for _, u := range s.Hosts {
+		if u.Name == name && u.Budget > 0 {
+			return size(u.Reserved) + " of " + size(u.Budget)
+		}
+	}
+	return "-"
+}
+
 func renderStatus(out io.Writer, rep daemon.StatusReport) {
 	s := rep.Scheduler
 	fmt.Fprintf(out, "instance %s  prefix %s  host %s", rep.Instance, rep.Prefix, rep.HostID)
@@ -187,7 +198,7 @@ func renderStatus(out io.Writer, rep daemon.StatusReport) {
 		if !rep.LinuxHosts[h] {
 			state = "UNREACHABLE"
 		}
-		fmt.Fprintf(mw, "%s\t%s\t%s\t%s\t%d\n", h, "linux host", state, "-", busyOn[h])
+		fmt.Fprintf(mw, "%s\t%s\t%s\t%s\t%d\n", h, "linux host", state, hostReserved(s, h), busyOn[h])
 	}
 	for _, h := range rep.MacHostNames {
 		state := "reachable"

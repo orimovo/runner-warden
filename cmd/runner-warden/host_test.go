@@ -31,6 +31,8 @@ func (m *fakeMachine) Command(_ context.Context, cmd, stdin string) (string, str
 		return "502\nXcode 27.2\n", "", 0, nil
 	case cmd == "wsl -l -q":
 		return "U\x00b\x00u\x00n\x00t\x00u\x00\r\x00\n\x00", "", 0, nil
+	case strings.HasSuffix(cmd, " sh -s") && strings.Contains(stdin, "MemTotal"):
+		return "MemTotal:       32768000 kB\n", "", 0, nil // 31.25 GiB
 	case strings.HasSuffix(cmd, " sh -s") && strings.Contains(stdin, "apt-get install"):
 		m.fixed = true
 		return "", "", 0, nil
@@ -118,7 +120,8 @@ func TestWizardUnattendedWSLWithFix(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := c.Linux.Hosts[0]
-	if h.Name != "pc-wsl" || h.Exec != "wsl -d Ubuntu -u root --" || h.MaxConcurrent != 2 {
+	// RAM minus 2 GiB, whole GiB; no job count cap.
+	if h.Name != "pc-wsl" || h.Exec != "wsl -d Ubuntu -u root --" || h.MemoryBudget != 29<<30 || h.MaxConcurrent != 0 {
 		t.Fatalf("%+v", h)
 	}
 	if _, err := os.Stat(filepath.Join(c.StateDir, "pc-wsl-setup.ps1")); err != nil {
@@ -126,11 +129,27 @@ func TestWizardUnattendedWSLWithFix(t *testing.T) {
 	}
 }
 
+func TestWizardLinuxWithoutMemoryBudget(t *testing.T) {
+	m := &fakeMachine{fixed: true}
+	w, out, _ := newWizard(t, "", hostAddFlags{kind: "linux", address: "box", user: "root", memory: "none", yes: true, noRestart: true}, m)
+	if err := w.run(context.Background()); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	c, err := config.Load(w.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := c.Linux.Hosts[0]; h.MemoryBudget != 0 || h.MaxConcurrent != 2 {
+		t.Fatalf("none keeps the job count: %+v", h)
+	}
+}
+
 func TestWizardRefusesBadInput(t *testing.T) {
 	for name, f := range map[string]hostAddFlags{
-		"bad kind": {kind: "bsd", yes: true},
-		"no kind":  {yes: true},
-		"bad name": {kind: "linux", address: "a", user: "root", name: "Bad Name", yes: true},
+		"bad kind":   {kind: "bsd", yes: true},
+		"no kind":    {yes: true},
+		"bad name":   {kind: "linux", address: "a", user: "root", name: "Bad Name", yes: true},
+		"bad memory": {kind: "linux", address: "a", user: "root", memory: "lots", yes: true},
 	} {
 		w, _, _ := newWizard(t, "", f, &fakeMachine{})
 		if err := w.run(context.Background()); err == nil {
