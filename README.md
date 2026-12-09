@@ -73,6 +73,7 @@ Needs: Linux with systemd and cgroup v2, Docker 25+, `gh` logged in as a user wi
 | `config validate` | Validate the config |
 | `config source` | *Link GitHub* wizard: sign in, pick your config file in a repo (the service keeps it in sync); the sign-in also pulls ghcr.io images. Or keep the config on this host |
 | `config sync` | Check the linked file now and apply a new version (`--retry` tries a refused one again) |
+| `cloud link [CODE]\|unlink\|status` | Link this host to runner-warden Cloud, the hosted dashboard, with the code from its *Add host*. Optional: nothing leaves the host until linked. See [docs/cloud-protocol.md](docs/cloud-protocol.md) |
 | `update [--check]` | Update to the latest release (checksum + signature verified), then restart instances; running jobs survive |
 | `uninstall [--purge]` | Stop the service, delete its scale sets, containers, VM containers and slice; `--purge` also removes config, token and state |
 

@@ -130,6 +130,31 @@ type Config struct {
 	Caches    []Cache   `toml:"cache"`
 	Costs     []Cost    `toml:"cost"`
 	Targets   []Target  `toml:"target"`
+	Cloud     Cloud     `toml:"cloud"`
+}
+
+// Cloud caps what runner-warden Cloud may ask this host to do, whatever
+// the dashboard says. It has no effect until the host is linked
+// (`runner-warden cloud link`).
+type Cloud struct {
+	// Actions is "read-only" (reports only), "safe" (default: everything
+	// but actions that cannot be undone) or "all".
+	Actions string `toml:"actions,omitempty"`
+}
+
+// Values of cloud.actions.
+const (
+	CloudReadOnly = "read-only"
+	CloudSafe     = "safe"
+	CloudAll      = "all"
+)
+
+// CloudActions is the cap in force.
+func (c *Config) CloudActions() string {
+	if c.Cloud.Actions == "" {
+		return CloudSafe
+	}
+	return c.Cloud.Actions
 }
 
 // GitHub holds credentials settings.
@@ -851,6 +876,11 @@ func (c *Config) Validate() error {
 	}
 	if err := naming.ValidatePrefix(c.Prefix); err != nil {
 		add("prefix: %w", err)
+	}
+	switch c.Cloud.Actions {
+	case "", CloudReadOnly, CloudSafe, CloudAll:
+	default:
+		add("cloud.actions %q: want %q, %q or %q", c.Cloud.Actions, CloudReadOnly, CloudSafe, CloudAll)
 	}
 	if r := c.GitHub.Registry; r != "" && r != RegistryToken && r != RegistryOff {
 		add("github.registry %q: want %q or %q", r, RegistryToken, RegistryOff)

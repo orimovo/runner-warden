@@ -1,0 +1,169 @@
+# runner-warden Cloud protocol
+
+How a runner-warden daemon talks to runner-warden Cloud. The agent is the
+public `internal/cloudlink` package; the service implements the other side.
+Version 1.
+
+## Shape
+
+- The host connects **out** over HTTPS only. Nothing listens on the host
+  for Cloud, and Cloud never connects in.
+- The agent runs inside the daemon and uses the same handlers as the local
+  control socket, so Cloud can ask for nothing the CLI can't do (no shell,
+  no file reads, no config edits).
+- Cloud is never in a job's path: if it is unreachable the daemon carries
+  on, and the agent retries with backoff (5 s doubling to 2 min).
+
+## Linking
+
+1. In the dashboard, *Add host* gives a one-time code: 8 characters
+   (shown as `ABCD-2345`), valid 15 minutes, tied to a workspace.
+2. `runner-warden cloud link ABCD-2345` makes an Ed25519 key pair and sends:
+
+   `POST /agent/v1/enrol`
+   ```json
+   {"code":"ABCD2345","name":"home-ci","hostname":"ci-box","public_key":"<base64>",
+    "version":"v0.21.0","os":"linux","arch":"amd64"}
+   ```
+   `200` with
+   ```json
+   {"host_id":"h_…","workspace":"w_…","workspace_name":"orimovo","token":"<host token>",
+    "server_key":"<base64 ed25519 public key>"}
+   ```
+   `404`/`410`/`401`/`403`: the code is unknown, used or expired.
+3. The daemon stores the link in `/etc/runner-warden/<instance>/cloud-link.json`
+   (mode 0600). The private key, the token and the pinned `server_key` never
+   leave the host except as signatures and the bearer header.
+
+`https://` is required (plain `http://` only for localhost, for development).
+
+## Every later request
+
+```
+Authorization: Bearer <host token>
+X-RW-Host: <host_id>
+X-RW-Time: <unix seconds>
+X-RW-Signature: base64(ed25519_sign(host key, signing bytes))
+```
+
+Signing bytes (UTF-8, `\n` separated):
+
+```
+rw-req-v1
+<METHOD>
+<path, without query>
+<X-RW-Time>
+<hex sha256 of the body; of "" when there is none>
+```
+
+The service checks the token, that the signature verifies with the key sent
+at enrolment, and that `X-RW-Time` is within 5 minutes. A token without the
+key is not enough to act as the host.
+
+`401`, `403` or `410` on any call means the link was revoked: the agent
+stops, marks the link revoked, and waits for `cloud link` again.
+
+## Reports
+
+`POST /agent/v1/report`
+
+```json
+{"sent_at":"2026-12-09T22:00:00Z","version":"v0.21.0","actions":"safe",
+ "status": { … GET /v1/status, unchanged … },
+ "cleanup": [ … `cleanup --dry-run --json` hosts … ], "cleanup_at":"…"}
+```
+
+`status` is the daemon's status report as the CLI sees it: lanes, jobs,
+runners and their memory, budgets, linked hosts and their disks, Mac tool
+caches, config-sync state, and the GitHub link's login (never its token).
+`cleanup` is sent when there is a new plan (every 15 minutes, and after a
+cleanup command).
+
+Answer:
+
+```json
+{"interval_seconds": 60, "watching": false}
+```
+
+The agent reports again after `interval_seconds` (10 to 300; the service
+asks for 15 while someone has the host open, 60 otherwise), and at once
+after any command.
+
+**Never sent:** the GitHub token and `github-link.json`, registry
+credentials, SSH keys, secrets in the config, job logs, job environment.
+
+## Commands
+
+`GET /agent/v1/commands?wait=25` is a long poll: the service holds it up to
+`wait` seconds and answers
+
+```json
+{"commands":[{"id":"cmd_…","host_id":"h_…","action":"cleanup",
+  "args":{"items":["home-ci/images"]},"actor":"kyle@…",
+  "issued_at":1796853600,"expires_at":1796853720,"signature":"<base64>"}]}
+```
+
+Each command is signed by the service's key (`server_key`) over:
+
+```
+rw-cmd-v1
+<id>
+<host_id>
+<action>
+<issued_at>
+<expires_at>
+<hex sha256 of the args JSON bytes exactly as sent>
+```
+
+The agent refuses (and reports as refused, changing nothing) a command that:
+
+- does not verify with the pinned `server_key`, or names another host;
+- lives longer than 2 minutes, has expired, or was issued more than a minute
+  in the host's future;
+- was already run (by `id`);
+- has arguments it does not know;
+- needs more than the host's `cloud.actions` allows.
+
+### Actions and tiers
+
+| Action | Args | Tier |
+|---|---|---|
+| `report` | | read |
+| `cleanup.plan` | | read |
+| `cleanup` | `{"items":["host/id",…],"delete":["name",…]}` | the highest class among the items, from the host's own fresh plan |
+| `mac.cleanup` | `{"host":"kyle-mac"}` (optional) | auto |
+| `config.sync` | | auto |
+| `drain` | `{"on":true}` | review |
+| `runner.kill` | `{"runner":"name"}` | review |
+| `update` | `{"version":"v0.21.0"}` | review |
+
+`cleanup` items must be in the host's current dry-run plan; the dashboard's
+idea of an item's class is ignored. An item of class `confirm` (a Tart VM or
+base image) also needs its exact name in `delete`, as the CLI asks for it to
+be typed. Nothing in the `confirm` class ever runs automatically.
+
+`cloud.actions` on the host:
+
+| Value | Allows |
+|---|---|
+| `read-only` | read |
+| `safe` (default) | read, auto, review |
+| `all` | read, auto, review, confirm |
+
+### Results
+
+`POST /agent/v1/results`
+
+```json
+{"command_id":"cmd_…","ok":true,"output":{…}}
+{"command_id":"cmd_…","refused":true,"error":"this host allows \"safe\" actions…"}
+{"command_id":"cmd_…","error":"docker: …"}
+```
+
+`refused` means nothing was changed.
+
+## Unlinking
+
+`runner-warden cloud unlink` sends `POST /agent/v1/unlink` (best effort)
+and deletes the link file. Removing the host in the dashboard revokes the
+token; the next call gets `401` and the agent stops.

@@ -59,6 +59,7 @@ type Handlers struct {
 	ConfigSource func(ctx context.Context, req configsync.LinkRequest) configsync.LinkResponse
 	GitHubLink   func(ctx context.Context, req GitHubLinkRequest) GitHubLinkResponse
 	GitHubBrowse func(ctx context.Context, req GitHubBrowseRequest) GitHubBrowseResponse
+	CloudLink    func(ctx context.Context, req CloudLinkRequest) CloudLinkResponse
 }
 
 // CleanupRequest is the body of POST /v1/cleanup. A dry run lists every
@@ -125,6 +126,7 @@ func NewControlServer(h Handlers) *http.Server {
 	mux := http.NewServeMux()
 	h.registerHooks(mux)
 	h.registerConfig(mux)
+	h.registerCloud(mux)
 	mux.HandleFunc("GET "+PathStatus, func(w http.ResponseWriter, r *http.Request) {
 		if h.Status == nil {
 			http.Error(w, "not implemented", http.StatusNotImplemented)

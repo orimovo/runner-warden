@@ -17,6 +17,7 @@ import (
 	"github.com/orimovo/runner-warden/internal/admission"
 	"github.com/orimovo/runner-warden/internal/autocache"
 	"github.com/orimovo/runner-warden/internal/backend/hostpool"
+	"github.com/orimovo/runner-warden/internal/cloudlink"
 	"github.com/orimovo/runner-warden/internal/config"
 	"github.com/orimovo/runner-warden/internal/configsync"
 	"github.com/orimovo/runner-warden/internal/core"
@@ -36,6 +37,7 @@ type Daemon struct {
 	diskGC func() DiskGC
 	// sync is config sync (nil: off); restart ends Run with ErrRestart.
 	sync    *configsync.Syncer
+	cloud   *cloudlink.Agent // runner-warden Cloud; idle until linked
 	started func()
 	restart context.CancelCauseFunc
 	phase   string // what Run is doing before it takes jobs; "" once running
@@ -340,6 +342,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 			}
 		}()
 	}
+	d.cloud = d.newCloud()
+	run("cloud", d.cloud.Loop)
 	d.setStarting("preparing backends and probing linked hosts")
 	run("control", func(ctx context.Context) error {
 		return hookapi.Serve(ctx, hookapi.NewControlServer(d.controlHandlers()), ctrl)

@@ -57,6 +57,7 @@ func menuItems() []menuItem {
 		{clikit.Item{Label: "Drain", Hint: "stop taking new jobs (running jobs finish)", Command: "runner-warden drain"}, []string{"drain"}},
 		{clikit.Item{Label: "Resume", Hint: "take jobs again after a drain", Command: "runner-warden drain --off"}, []string{"drain", "--off"}},
 		{clikit.Item{Label: "Link GitHub", Hint: "sign in once: config from a repo, private ghcr.io images", Command: "runner-warden config source"}, []string{"config", "source"}},
+		{clikit.Item{Label: "Cloud", Hint: "link this host to the runner-warden Cloud dashboard", Command: "runner-warden cloud link"}, []string{"cloud", "link"}},
 		{clikit.Item{Label: "Update", Hint: "install the latest release", Command: "runner-warden update"}, []string{"update"}},
 		{clikit.Item{Label: "Doctor", Hint: "check everything, say what's wrong and how to fix it", Command: "runner-warden doctor"}, []string{"doctor"}},
 		{clikit.Item{Label: "About", Hint: "version, licence, credits", Command: "runner-warden about"}, []string{"about"}},
