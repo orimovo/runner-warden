@@ -25,6 +25,9 @@ const ghcr = "ghcr.io"
 type imageSetup struct {
 	examplePath string // where to write the example Dockerfile; "" for none
 	loginHost   string // registry to store the GitHub token for; "" for none
+	// fromGitHub: the person chose to pick one of their ghcr.io images,
+	// which needs the GitHub sign-in setup makes next.
+	fromGitHub bool
 }
 
 // chooseImage settles the default Linux runner image: from the flags, else
@@ -79,6 +82,7 @@ func chooseImage(out io.Writer, in *bufio.Reader, cfg *config.Config, o setupOpt
   2  an image of yours that already holds the Actions runner
   3  a Debian or Ubuntu image, e.g. ubuntu:24.04: runner-warden adds the runner
   4  a Dockerfile of yours: an example to edit is written to %s
+  5  one of your images at ghcr.io: signs in to GitHub and lists them
 `, config.DefaultLinuxImage, filepath.Join(instanceDir(inst), "Dockerfile"))
 		for done := false; !done; {
 			done = true
@@ -95,6 +99,8 @@ func chooseImage(out io.Writer, in *bufio.Reader, cfg *config.Config, o setupOpt
 				l.SetRunnerImage("", base, "", "")
 			case "4":
 				example()
+			case "5":
+				s.fromGitHub = true
 			default:
 				done = false
 			}
@@ -181,6 +187,12 @@ func checkImageAccess(ctx context.Context, out io.Writer, in *bufio.Reader, cfg 
 	if err := imageAccess(ctx, cfg.Linux.DockerSocket, ref, withToken.PullAuth(ref)); err != nil {
 		fmt.Fprintf(out, "✗ %s refused the pull of %s, with this instance's GitHub token too.\n   give the token package access, as your user: gh auth refresh -h github.com -s read:packages\n   or sign in with another token: %s\n   then re-run setup\n", host, ref, login)
 		return exitCode(2)
+	}
+	if cfg.GitHub.Registry != config.RegistryOff {
+		// Pulls from ghcr.io use the GitHub sign-in by default: nothing to
+		// store (github.registry = "off" turns that off).
+		fmt.Fprintf(out, "✓ runner image %s is private; it is pulled with the GitHub sign-in\n", ref)
+		return nil
 	}
 	fmt.Fprintf(out, "%s is private; this instance's GitHub token can read it.\n", ref)
 	q := "Use the token to pull images from " + host + "?"

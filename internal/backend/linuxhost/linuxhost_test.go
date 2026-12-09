@@ -169,3 +169,21 @@ func TestHostTrimCachesAsksTheAgent(t *testing.T) {
 		t.Fatalf("%+v", ssh.reqs)
 	}
 }
+
+func TestHostSendsRegistryTokenOnStdin(t *testing.T) {
+	ctx := context.Background()
+	ssh := &fakeSSH{be: &fakeBackend{}, version: "v9"}
+	h := newTestHost(t, ssh)
+	h.cfg.RegistryToken = func() string { return "gho_link" }
+	if err := h.Probe(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range ssh.reqs {
+		if r.RegistryToken != "gho_link" {
+			t.Fatalf("%s request without the token", r.Op)
+		}
+	}
+	if strings.Contains(h.agentCmd(), "gho_link") {
+		t.Fatal("the token must never be on the command line")
+	}
+}

@@ -114,6 +114,26 @@ func (s Store) Hosts() []string {
 	return out
 }
 
+// GHCR is GitHub's container registry.
+const GHCR = "ghcr.io"
+
+// WithGitHubToken returns the store with token as the ghcr.io sign-in when
+// it has none of its own: a stored sign-in always wins.
+func (s Store) WithGitHubToken(token string) Store {
+	if token == "" {
+		return s
+	}
+	if _, ok := s[GHCR]; ok {
+		return s
+	}
+	out := make(Store, len(s)+1)
+	for h, e := range s {
+		out[h] = e
+	}
+	out[GHCR] = Entry{Username: "token", Password: token} // ghcr.io reads only the token
+	return out
+}
+
 func (e Entry) config(host string) registry.AuthConfig {
 	return registry.AuthConfig{Username: e.Username, Password: e.Password, ServerAddress: host}
 }

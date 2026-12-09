@@ -102,6 +102,7 @@ func runAgent(cmd *cobra.Command, req linuxhost.Request) linuxhost.Response {
 		Builds:       a.Builds,
 		// This host's own sign-ins: none travel over SSH.
 		RegistryAuthFile: config.RegistryAuthPath(a.Instance),
+		GHCRToken:        func() string { return req.RegistryToken },
 		LogLevel:         a.LogLevel,
 		Log:              slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})),
 	})
