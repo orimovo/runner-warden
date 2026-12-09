@@ -2,9 +2,6 @@ package cloudlink
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -57,8 +54,7 @@ var plan = []core.CleanupHost{{Host: "home-ci", Items: []core.CleanupItem{
 // fakeCloud is the service side of the protocol, enough to test the agent.
 type fakeCloud struct {
 	t        *testing.T
-	key      ed25519.PrivateKey
-	hostPub  ed25519.PublicKey
+	key      string
 	mu       sync.Mutex
 	queue    []Command
 	results  chan Result
@@ -68,8 +64,7 @@ type fakeCloud struct {
 }
 
 func newCloud(t *testing.T) (*fakeCloud, *httptest.Server) {
-	_, key, _ := ed25519.GenerateKey(rand.Reader)
-	fc := &fakeCloud{t: t, key: key, results: make(chan Result, 10), reports: make(chan Report, 10)}
+	fc := &fakeCloud{t: t, key: strings.Repeat("ab", 32), results: make(chan Result, 10), reports: make(chan Report, 10)}
 	srv := httptest.NewServer(http.HandlerFunc(fc.serve))
 	t.Cleanup(srv.Close)
 	return fc, srv
@@ -84,24 +79,18 @@ func (fc *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "no", http.StatusNotFound)
 			return
 		}
-		pk, _ := base64.StdEncoding.DecodeString(er.PublicKey)
-		fc.mu.Lock()
-		fc.hostPub = pk
-		fc.mu.Unlock()
-		_ = json.NewEncoder(w).Encode(EnrolResponse{HostID: "h1", Workspace: "w1", WorkspaceName: "orimovo", Token: "tok",
-			ServerKey: base64.StdEncoding.EncodeToString(fc.key.Public().(ed25519.PublicKey))})
+		_ = json.NewEncoder(w).Encode(EnrolResponse{HostID: "h1", Workspace: "w1", WorkspaceName: "orimovo", Token: "tok", Key: fc.key})
 		return
 	}
 	fc.mu.Lock()
-	revoked, pub := fc.revoked, fc.hostPub
+	revoked := fc.revoked
 	fc.mu.Unlock()
 	if revoked || r.Header.Get("Authorization") != "Bearer tok" || r.Header.Get(HeaderHost) != "h1" {
 		http.Error(w, "revoked", http.StatusUnauthorized)
 		return
 	}
 	ts, _ := strconv.ParseInt(r.Header.Get(HeaderTime), 10, 64)
-	sig, _ := base64.StdEncoding.DecodeString(r.Header.Get(HeaderSignature))
-	if !ed25519.Verify(pub, RequestSigningBytes(r.Method, r.URL.Path, ts, body), sig) {
+	if r.Header.Get(HeaderSignature) != Sign(fc.key, RequestSigningBytes(r.Method, r.URL.Path, ts, body)) {
 		fc.t.Errorf("bad request signature on %s", r.URL.Path)
 		http.Error(w, "sig", http.StatusBadRequest)
 		return
@@ -200,7 +189,7 @@ func TestLinkReportsAndRunsSignedCommands(t *testing.T) {
 	if in := a.Info(); !in.Linked || in.WorkspaceName != "orimovo" || in.HostName != "home-ci" {
 		t.Fatalf("info: %+v", in)
 	}
-	fc.send(Command{ID: "c1", Action: ActDrain, Args: json.RawMessage(`{"on":true}`), Actor: "kyle"})
+	fc.send(Command{ID: "c1", Action: ActDrain, Args: `{"on":true}`, Actor: "kyle"})
 	if r := fc.result(t); !r.OK {
 		t.Fatalf("drain: %+v", r)
 	}
@@ -210,8 +199,8 @@ func TestLinkReportsAndRunsSignedCommands(t *testing.T) {
 	}
 	h.mu.Unlock()
 	// The same command again is not run twice.
-	fc.send(Command{ID: "c1", Action: ActDrain, Args: json.RawMessage(`{"on":false}`)})
-	fc.send(Command{ID: "c2", Action: ActCleanup, Args: json.RawMessage(`{"items":["home-ci/images","home-ci/volumes"]}`)})
+	fc.send(Command{ID: "c1", Action: ActDrain, Args: `{"on":false}`})
+	fc.send(Command{ID: "c2", Action: ActCleanup, Args: `{"items":["home-ci/images","home-ci/volumes"]}`})
 	if r := fc.result(t); r.CommandID != "c2" || !r.OK {
 		t.Fatalf("cleanup: %+v", r)
 	}
@@ -232,11 +221,11 @@ func TestRefusals(t *testing.T) {
 		{Command{ID: "r1", Action: ActDrain, IssuedAt: now - 300, ExpiresAt: now - 180}, "expired"},
 		{Command{ID: "r2", Action: ActDrain, IssuedAt: now, ExpiresAt: now + 3600}, "lifetime"},
 		{Command{ID: "r3", Action: ActDrain, HostID: "other"}, "another host"},
-		{Command{ID: "r4", Action: "shell", Args: json.RawMessage(`{"cmd":"rm -rf /"}`)}, "unknown action"},
-		{Command{ID: "r5", Action: ActCleanup, Args: json.RawMessage(`{"items":["home-ci/vm:base"]}`)}, "must be typed"},
-		{Command{ID: "r6", Action: ActCleanup, Args: json.RawMessage(`{"items":["home-ci/vm:base"],"delete":["macos-base"]}`)}, "confirm tier"},
-		{Command{ID: "r7", Action: ActCleanup, Args: json.RawMessage(`{"items":["home-ci/nope"]}`)}, "not in this host's cleanup plan"},
-		{Command{ID: "r8", Action: ActDrain, Args: json.RawMessage(`{"on":true,"extra":1}`)}, "bad arguments"},
+		{Command{ID: "r4", Action: "shell", Args: `{"cmd":"rm -rf /"}`}, "unknown action"},
+		{Command{ID: "r5", Action: ActCleanup, Args: `{"items":["home-ci/vm:base"]}`}, "must be typed"},
+		{Command{ID: "r6", Action: ActCleanup, Args: `{"items":["home-ci/vm:base"],"delete":["macos-base"]}`}, "confirm tier"},
+		{Command{ID: "r7", Action: ActCleanup, Args: `{"items":["home-ci/nope"]}`}, "not in this host's cleanup plan"},
+		{Command{ID: "r8", Action: ActDrain, Args: `{"on":true,"extra":1}`}, "bad arguments"},
 	}
 	for _, tc := range cases {
 		fc.send(tc.c)
@@ -247,8 +236,7 @@ func TestRefusals(t *testing.T) {
 	}
 	// A forged signature.
 	c := Command{ID: "r9", HostID: "h1", Action: ActDrain, IssuedAt: now, ExpiresAt: now + 60}
-	_, other, _ := ed25519.GenerateKey(rand.Reader)
-	c.Sign(other)
+	c.Sign(strings.Repeat("cd", 32))
 	fc.mu.Lock()
 	fc.queue = append(fc.queue, c)
 	fc.mu.Unlock()
@@ -279,7 +267,7 @@ func TestCapability(t *testing.T) {
 
 func TestReadOnlyRefusesDrainAndAllowsConfirm(t *testing.T) {
 	fc, _, _ := setup(t, config.CloudReadOnly)
-	fc.send(Command{ID: "d", Action: ActDrain, Args: json.RawMessage(`{"on":true}`)})
+	fc.send(Command{ID: "d", Action: ActDrain, Args: `{"on":true}`})
 	if r := fc.result(t); !r.Refused || !strings.Contains(r.Error, "read-only") {
 		t.Fatalf("%+v", r)
 	}
@@ -291,7 +279,7 @@ func TestReadOnlyRefusesDrainAndAllowsConfirm(t *testing.T) {
 
 func TestAllRunsConfirmWithName(t *testing.T) {
 	fc, _, h := setup(t, config.CloudAll)
-	fc.send(Command{ID: "v", Action: ActCleanup, Args: json.RawMessage(`{"items":["home-ci/vm:base"],"delete":["macos-base"]}`)})
+	fc.send(Command{ID: "v", Action: ActCleanup, Args: `{"items":["home-ci/vm:base"],"delete":["macos-base"]}`})
 	if r := fc.result(t); !r.OK {
 		t.Fatalf("%+v", r)
 	}
@@ -332,5 +320,19 @@ func TestLinkRefusesPlainHTTP(t *testing.T) {
 	a := New("t", "v", &fakeHost{}, nil, nil)
 	if _, err := a.Link(context.Background(), "http://example.com", "ABCD2345", ""); err == nil || !strings.Contains(err.Error(), "https") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// TestSigningVectors pins the signatures; the service's tests check the
+// same values (docs/cloud-protocol.md).
+func TestSigningVectors(t *testing.T) {
+	k := strings.Repeat("ab", 32)
+	if got := Sign(k, RequestSigningBytes("POST", "/agent/v1/report", 1796853600, []byte(`{"a":1}`))); got != "011431595532418d51264a7ddfbab8cb0efe6fbc0aee56527d584dbda71d3764" {
+		t.Errorf("request signature %s", got)
+	}
+	c := Command{ID: "cmd_1", HostID: "h_1", Action: "drain", Args: `{"on":true}`, IssuedAt: 1796853600, ExpiresAt: 1796853720}
+	c.Sign(k)
+	if c.Signature != "76fd80e0a4a42f685a2cde52704d4d47547f18897dee7e830e3106dc1523cbbe" {
+		t.Errorf("command signature %s", c.Signature)
 	}
 }

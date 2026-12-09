@@ -85,7 +85,7 @@ func (a *Agent) run(ctx context.Context, c Command) (any, error) {
 		if len(c.Args) == 0 {
 			return nil
 		}
-		dec := json.NewDecoder(strings.NewReader(string(c.Args)))
+		dec := json.NewDecoder(strings.NewReader(c.Args))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(v); err != nil {
 			return refuse("bad arguments: %v", err)

@@ -1,9 +1,8 @@
 package cloudlink
 
 import (
-	"crypto/ed25519"
+	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -31,13 +30,12 @@ const (
 
 // EnrolRequest trades a one-time code for a host token.
 type EnrolRequest struct {
-	Code      string `json:"code"`
-	Name      string `json:"name"`       // the instance, as the dashboard shows it
-	Hostname  string `json:"hostname"`   // the machine
-	PublicKey string `json:"public_key"` // base64 ed25519
-	Version   string `json:"version"`
-	OS        string `json:"os"`
-	Arch      string `json:"arch"`
+	Code     string `json:"code"`
+	Name     string `json:"name"`     // the instance, as the dashboard shows it
+	Hostname string `json:"hostname"` // the machine
+	Version  string `json:"version"`
+	OS       string `json:"os"`
+	Arch     string `json:"arch"`
 }
 
 // EnrolResponse is the new host's identity.
@@ -46,7 +44,7 @@ type EnrolResponse struct {
 	Workspace     string `json:"workspace"`
 	WorkspaceName string `json:"workspace_name,omitempty"`
 	Token         string `json:"token"`
-	ServerKey     string `json:"server_key"` // base64 ed25519: verifies commands
+	Key           string `json:"key"` // hex, 32 bytes or more: signs requests and commands
 }
 
 // Report is what the host sends on each interval.
@@ -68,14 +66,14 @@ type ReportResponse struct {
 
 // Command is one signed request from the dashboard.
 type Command struct {
-	ID        string          `json:"id"`
-	HostID    string          `json:"host_id"`
-	Action    string          `json:"action"`
-	Args      json.RawMessage `json:"args,omitempty"`
-	Actor     string          `json:"actor,omitempty"` // who asked, for the log
-	IssuedAt  int64           `json:"issued_at"`       // unix seconds
-	ExpiresAt int64           `json:"expires_at"`
-	Signature string          `json:"signature"` // base64 ed25519 over SignedBytes
+	ID        string `json:"id"`
+	HostID    string `json:"host_id"`
+	Action    string `json:"action"`
+	Args      string `json:"args,omitempty"`  // a JSON object, as text: signed as sent
+	Actor     string `json:"actor,omitempty"` // who asked, for the log
+	IssuedAt  int64  `json:"issued_at"`       // unix seconds
+	ExpiresAt int64  `json:"expires_at"`
+	Signature string `json:"signature"` // hex HMAC-SHA256 of SignedBytes
 }
 
 // CommandsResponse is a long poll's answer.
@@ -96,14 +94,20 @@ type Result struct {
 
 // SignedBytes is what the service signs for a command.
 func (c *Command) SignedBytes() []byte {
-	sum := sha256.Sum256(c.Args)
+	sum := sha256.Sum256([]byte(c.Args))
 	return []byte("rw-cmd-v1\n" + c.ID + "\n" + c.HostID + "\n" + c.Action + "\n" +
 		strconv.FormatInt(c.IssuedAt, 10) + "\n" + strconv.FormatInt(c.ExpiresAt, 10) + "\n" + hex.EncodeToString(sum[:]))
 }
 
-// Sign signs the command with the service's key (the service and tests).
-func (c *Command) Sign(key ed25519.PrivateKey) {
-	c.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(key, c.SignedBytes()))
+// Sign signs the command with the host's key (the service and tests).
+func (c *Command) Sign(key string) { c.Signature = Sign(key, c.SignedBytes()) }
+
+// Sign is the hex HMAC-SHA256 of msg under key, the key's hex text taken as
+// bytes as it is (as kscript's ->hmac(key) does).
+func Sign(key string, msg []byte) string {
+	m := hmac.New(sha256.New, []byte(key))
+	m.Write(msg)
+	return hex.EncodeToString(m.Sum(nil))
 }
 
 // MaxCommandLife is the longest a command may live: one that sat longer
@@ -114,9 +118,8 @@ const MaxCommandLife = 2 * time.Minute
 const clockSkew = time.Minute
 
 // verify checks a command's signature, target and lifetime.
-func (c *Command) verify(serverKey ed25519.PublicKey, hostID string, now time.Time) error {
-	sig, err := base64.StdEncoding.DecodeString(c.Signature)
-	if err != nil || !ed25519.Verify(serverKey, c.SignedBytes(), sig) {
+func (c *Command) verify(key, hostID string, now time.Time) error {
+	if !hmac.Equal([]byte(c.Signature), []byte(Sign(key, c.SignedBytes()))) {
 		return fmt.Errorf("bad signature")
 	}
 	if c.HostID != hostID {
