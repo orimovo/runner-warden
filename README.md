@@ -1,3 +1,5 @@
+<img src="docs/assets/runner-warden.png" alt="" width="96" align="right">
+
 # runner-warden
 
 Autoscaling manager for **self-hosted GitHub Actions runners on your own machines**. One daemon serves the orgs and repos you add with fresh, one-job runners, sized by real memory and CPU use, on its host and on other machines it drives over SSH.
