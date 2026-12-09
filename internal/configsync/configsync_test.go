@@ -96,7 +96,7 @@ func setup(t *testing.T) *env {
 	if err := os.WriteFile(e.tok, []byte("tkn\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(e.live, []byte(cfgText(e.tok, "22GiB")), 0o640); err != nil {
+	if err := os.WriteFile(e.live, []byte(cfgText(e.tok, "22GiB")), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	old := configPath
@@ -130,7 +130,7 @@ func (e *env) link(t *testing.T) {
 
 func read(t *testing.T, p string) string {
 	t.Helper()
-	b, err := os.ReadFile(p)
+	b, err := os.ReadFile(p) //nolint:gosec // test temp files
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +310,7 @@ func TestHandEditIsReplaced(t *testing.T) {
 	text := read(t, e.live)
 	e.gh.set("12345678b", "ci/config.toml", text)
 	e.s.Check(context.Background())
-	if err := os.WriteFile(e.live, []byte(cfgText(e.tok, "4GiB")), 0o640); err != nil {
+	if err := os.WriteFile(e.live, []byte(cfgText(e.tok, "4GiB")), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	st := e.s.Check(context.Background())

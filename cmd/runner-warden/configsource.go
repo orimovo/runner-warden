@@ -68,7 +68,7 @@ The service reads GitHub with its own token (github.token_file, or
 				if i == 1 {
 					req.Off = true
 				} else {
-					if err := pickConfigFile(ctx, out, &req); err != nil {
+					if err := pickConfigFile(ctx, &req); err != nil {
 						return err
 					}
 				}
@@ -203,7 +203,7 @@ func linkConfig(ctx context.Context, out io.Writer, cl interface {
 
 // pickConfigFile is "Link GitHub": the person's own GitHub sign-in (gh)
 // lists their repos and the .toml files in the one they pick.
-func pickConfigFile(ctx context.Context, out io.Writer, req *configsync.LinkRequest) error {
+func pickConfigFile(ctx context.Context, req *configsync.LinkRequest) error {
 	token, err := userGitHubToken(ctx)
 	if err != nil {
 		return err

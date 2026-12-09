@@ -43,7 +43,7 @@ func setupConfigSource(ctx context.Context, out io.Writer, o setupOpts, interact
 		if err != nil || i == 1 {
 			return nil, err
 		}
-		if err := pickConfigFile(ctx, out, &req); err != nil {
+		if err := pickConfigFile(ctx, &req); err != nil {
 			return nil, err
 		}
 	}
