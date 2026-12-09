@@ -100,7 +100,7 @@ func runSetup(cmd *cobra.Command, o setupOpts) error {
 	interactive := isTTY(os.Stdin) && !o.yes
 
 	step(out, "Preflight")
-	pre := doctor(ctx, nil, false)
+	pre := preflight(ctx, nil, false)
 	printChecks(out, pre)
 	if failed(pre) && !o.dryRun {
 		return errors.New("preflight failed")
@@ -409,7 +409,7 @@ func runSetup(cmd *cobra.Command, o setupOpts) error {
 		fmt.Fprintln(out, "   Busy runners stay pending; re-run `runner-warden migrate retire` later.")
 	}
 	step(out, "Done")
-	fmt.Fprintf(out, "Workflows now use: runs-on: %s (or %s)\nCheck: runner-warden status | runner-warden check | runner-warden logs -f\n",
+	fmt.Fprintf(out, "Workflows now use: runs-on: %s (or %s)\nCheck: runner-warden status | runner-warden doctor | runner-warden logs -f\n",
 		naming.Label(cfg.Prefix, core.Linux), naming.Label(cfg.Prefix, core.Windows))
 	return nil
 }

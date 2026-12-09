@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/orimovo/runner-warden/internal/clikit"
+	"github.com/orimovo/runner-warden/internal/config"
 	"github.com/orimovo/runner-warden/internal/configsync"
 	"github.com/orimovo/runner-warden/internal/daemon"
 )
@@ -57,7 +58,7 @@ func menuItems() []menuItem {
 		{clikit.Item{Label: "Resume", Hint: "take jobs again after a drain", Command: "runner-warden drain --off"}, []string{"drain", "--off"}},
 		{clikit.Item{Label: "Link GitHub", Hint: "sign in once: config from a repo, private ghcr.io images", Command: "runner-warden config source"}, []string{"config", "source"}},
 		{clikit.Item{Label: "Update", Hint: "install the latest release", Command: "runner-warden update"}, []string{"update"}},
-		{clikit.Item{Label: "Check", Hint: "health of the service, Docker and disk", Command: "runner-warden check"}, []string{"check"}},
+		{clikit.Item{Label: "Doctor", Hint: "check everything, say what's wrong and how to fix it", Command: "runner-warden doctor"}, []string{"doctor"}},
 		{clikit.Item{Label: "About", Hint: "version, licence, credits", Command: "runner-warden about"}, []string{"about"}},
 	}
 }
@@ -97,6 +98,17 @@ func runMenu(root *cobra.Command) error {
 					if bad := cs.Result == configsync.ResultRejected || cs.Result == configsync.ResultRolledBack || cs.Result == configsync.ResultError; bad {
 						items[i].Hint = ui.Paint(clikit.Palette.Warn, items[i].Hint+": "+cs.Result)
 					}
+				}
+			}
+		}
+		if rep == nil {
+			// The service is down or out of reach: say so on the row that
+			// finds out why, and start there.
+			for i := range items {
+				if items[i].Label == "Doctor" {
+					items[i].Hint = ui.Paint(clikit.Palette.Warn, "the service isn't answering: start here")
+					items = append([]menuItem{items[i]}, append(items[:i:i], items[i+1:]...)...)
+					break
 				}
 			}
 		}
@@ -148,13 +160,18 @@ func childArgs(args []string) []string {
 func menuStatus() (string, *daemon.StatusReport) {
 	cl, err := controlClient()
 	if err != nil {
-		return ui.Paint(clikit.Palette.Muted, err.Error()), nil
+		return ui.Paint(clikit.Palette.Warn, err.Error()), nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	var rep daemon.StatusReport
 	if err := cl.Status(ctx, &rep); err != nil {
-		return ui.Paint(clikit.Palette.Warn, "the service is not answering"), nil
+		if inst, ierr := resolveInstance(); ierr == nil {
+			if _, serr := os.Stat(config.SocketPath(inst)); serr != nil {
+				return ui.Paint(clikit.Palette.Danger, "runner-warden@"+inst+" is down: its control socket is missing"), nil
+			}
+		}
+		return ui.Paint(clikit.Palette.Warn, "the service is not answering: "+err.Error()), nil
 	}
 	hosts := 1 + len(rep.LinuxHostNames) + len(rep.MacHostNames) + len(rep.WindowsHosts)
 	running := 0

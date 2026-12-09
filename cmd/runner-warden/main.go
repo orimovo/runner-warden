@@ -42,17 +42,17 @@ func main() {
 	root.PersistentFlags().BoolVar(&plainFlag, "plain", false, "no colour, no redrawn lines, no menus or questions")
 	root.PersistentFlags().BoolVar(&noColorFlag, "no-color", false, "no colour (also NO_COLOR=1)")
 	root.AddCommand(
-		versionCmd(), aboutCmd(), daemonCmd(), hookCmd(), statusCmd(), drainCmd(), killCmd(), cleanupCmd(), depsCmd(), grantAccessCmd(), macCmd(), logsCmd(), checkCmd(),
+		versionCmd(), aboutCmd(), daemonCmd(), hookCmd(), statusCmd(), drainCmd(), killCmd(), cleanupCmd(), depsCmd(), grantAccessCmd(), macCmd(), logsCmd(), doctorCmd(),
 		proxyCmd(), setupCmd(), migrateCmd(), configCmd(), windowsCmd(), uninstallCmd(), updateCmd(), agentCmd(), hostCmd(), registryCmd(),
 	)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if err := root.ExecuteContext(ctx); err != nil {
-		fmt.Fprintln(os.Stderr, "runner-warden:", err)
 		var ec exitCode
 		if errors.As(err, &ec) {
-			os.Exit(int(ec))
+			os.Exit(int(ec)) // the command already said why
 		}
+		fmt.Fprintln(os.Stderr, "runner-warden:", err)
 		os.Exit(1)
 	}
 }

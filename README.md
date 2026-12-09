@@ -59,7 +59,7 @@ Needs: Linux with systemd and cgroup v2, Docker 25+, `gh` logged in as a user wi
 | `update [--check]` | Install the latest release, with a progress bar; no sudo needed |
 | `about`, `version` | Version, build, where the CLI and service are; `version --short` (or piped) prints one line |
 | `status [--once\|--json]` | Live view of lanes, held/running jobs, memory and runners (`--once` / `--json` for a snapshot) |
-| `check` | Health check of service, slice, Docker, disk, daemon |
+| `doctor` | Check everything (service, socket, access, config, config sync, GitHub and ghcr.io sign-ins, Docker, budgets, linked hosts), say what is wrong and offer fixes. Works when the service is down. `check` still works |
 | `logs [-f] [runner\|run-id]` | Service logs, filtered |
 | `drain [--off]` | Stop taking new jobs; running jobs finish |
 | `kill <runner>` | Cancel a runner's job and stop it |

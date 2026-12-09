@@ -78,25 +78,6 @@ func logsCmd() *cobra.Command {
 	return c
 }
 
-func checkCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "check",
-		Short: "Health check: service, daemon, slice, Docker, disk",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := loadConfig()
-			if err != nil {
-				return err
-			}
-			results := doctor(cmd.Context(), cfg, true)
-			printChecks(cmd.OutOrStdout(), results)
-			if failed(results) {
-				return exitCode(2)
-			}
-			return nil
-		},
-	}
-}
-
 func configCmd() *cobra.Command {
 	c := &cobra.Command{Use: "config", Short: "Validate the config, or link it to a file in GitHub"}
 	c.AddCommand(configSourceCmd(), configSyncCmd())
