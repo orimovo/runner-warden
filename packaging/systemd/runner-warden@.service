@@ -21,6 +21,8 @@ RuntimeDirectoryPreserve=yes
 # Root is required for the Docker socket, the job slice and removing files
 # jobs leave behind. Keep the rest of the system read-only.
 ProtectSystem=full
+# Config sync writes the instance's config.toml (and its last good copy).
+ReadWritePaths=-/etc/runner-warden/%i
 PrivateTmp=yes
 NoNewPrivileges=yes
 ProtectKernelTunables=yes

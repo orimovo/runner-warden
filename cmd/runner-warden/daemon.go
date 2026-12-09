@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync/atomic"
+	"syscall"
 
 	dockerclient "github.com/docker/docker/client"
 	"github.com/spf13/cobra"
@@ -20,6 +21,7 @@ import (
 	"github.com/orimovo/runner-warden/internal/backend/tartvm"
 	"github.com/orimovo/runner-warden/internal/backend/winvm"
 	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/configsync"
 	"github.com/orimovo/runner-warden/internal/core"
 	"github.com/orimovo/runner-warden/internal/daemon"
 	gh "github.com/orimovo/runner-warden/internal/github"
@@ -34,133 +36,180 @@ func daemonCmd() *cobra.Command {
 		Use:   "daemon",
 		Short: "Run the service (used by the systemd unit)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := loadConfig()
+			inst, err := resolveInstance()
 			if err != nil {
 				return err
 			}
-			log := newLogger(cfg.LogLevel)
-			token, err := gh.Token(cfg.GitHub.TokenFile)
-			if err != nil {
-				return fmt.Errorf("token: %w", err)
-			}
-			exe, err := os.Executable()
-			if err != nil {
-				return err
-			}
-			if cfg.Linux.Enabled {
-				if err := linux.EnsureSlice(naming.Slice(cfg.Instance), int64(cfg.Limits.MemoryBudget), int64(cfg.Limits.SwapMax)); err != nil {
-					return fmt.Errorf("job slice: %w", err)
-				}
-			}
-			binds, env, err := prepareCaches(cfg.Caches)
-			if err != nil {
-				return err
-			}
-			loops := map[string]func(context.Context) error{}
-			var localGC atomic.Pointer[imagegc.Collector] // set by MakeBackends, read by cleanup requests
-			d, err := daemon.New(daemon.Options{
-				Config: cfg,
-				Log:    log,
-				Token:  token,
-				MakeBackends: func(hostID string) (map[core.OS]core.Backend, daemon.WindowsPool, error) {
-					bs := map[core.OS]core.Backend{}
-					if cfg.Linux.Enabled {
-						b, err := docker.New(docker.Config{
-							Instance:         cfg.Instance,
-							Prefix:           cfg.Prefix,
-							HostID:           hostID,
-							StateDir:         cfg.StateDir,
-							Image:            cfg.Linux.RunnerImage(),
-							DockerSocket:     cfg.Linux.DockerSocket,
-							Slice:            naming.Slice(cfg.Instance),
-							RunnerUID:        cfg.Linux.RunnerUID,
-							TmpfsSize:        int64(cfg.Linux.TmpfsSize),
-							OOMScoreAdj:      cfg.Linux.OOMScoreAdj,
-							HookBinary:       exe,
-							HookDir:          daemon.HookDir(cfg.Instance),
-							AllowedBinds:     cfg.Linux.AllowedBinds,
-							PersistentNames:  cfg.Linux.PersistentNames,
-							CacheBinds:       binds,
-							CacheEnv:         env,
-							Builds:           cfg.Linux.BuiltImages(),
-							RegistryAuthFile: config.RegistryAuthPath(cfg.Instance),
-							LogLevel:         cfg.LogLevel,
-							Log:              log.With("backend", "linux"),
-						})
-						if err != nil {
-							return nil, nil, err
-						}
-						bs[core.Linux] = b
-						if len(cfg.Linux.Hosts) > 0 {
-							pool, err := newLinuxHosts(cfg, hostID, exe, b, log)
-							if err != nil {
-								return nil, nil, err
-							}
-							bs[core.Linux] = pool
-							loops["linux-hosts"] = func(ctx context.Context) error { pool.Loop(ctx); return ctx.Err() }
-						}
-						dc, err := dockerclient.NewClientWithOpts(dockerclient.WithHost("unix://"+cfg.Linux.DockerSocket), dockerclient.WithAPIVersionNegotiation())
-						if err != nil {
-							return nil, nil, err
-						}
-						// In-process proxies (no systemd) pause through the backend;
-						// out-of-process ones through the shared lock file.
-						gc, err := imagegc.New(imagegc.Config{
-							Docker:        dc,
-							Gates:         []imagegc.PullGate{b.PullGate(), pulllock.NewGate(pulllock.New(docker.PullLockPath(cfg.StateDir)))},
-							HighWatermark: cfg.ImageGC.HighWatermark,
-							Interval:      cfg.ImageGC.Interval.D(),
-							UnusedFor:     cfg.ImageGC.UnusedFor.D(),
-							Protect:       []string{cfg.Linux.RunnerImage()},
-							Log:           log.With("component", "imagegc"),
-							Volumes: imagegc.VolumeConfig{
-								Enabled: cfg.VolumeGC.Enabled,
-								MinAge:  cfg.VolumeGC.MinAge.D(),
-								Keep:    cfg.VolumeGC.Keep,
-								DryRun:  cfg.VolumeGC.DryRun,
-							},
-							Stamp: filepath.Join(cfg.StateDir, "imagegc.last"),
-						})
-						if err != nil {
-							return nil, nil, err
-						}
-						loops["imagegc"] = func(ctx context.Context) error { gc.Loop(ctx); return ctx.Err() }
-						localGC.Store(gc)
-					}
-					if cfg.MacOS.Enabled {
-						pool, err := newMacHosts(cfg, hostID, log)
-						if err != nil {
-							return nil, nil, err
-						}
-						bs[core.MacOS] = pool
-						loops["mac-hosts"] = func(ctx context.Context) error { pool.Loop(ctx); return ctx.Err() }
-					}
-					var win daemon.WindowsPool
-					if cfg.Windows.Enabled {
-						p, err := newWindowsPool(cfg, hostID, log)
-						if err != nil {
-							return nil, nil, err
-						}
-						bs[core.Windows] = p
-						win = p
-					}
-					return bs, win, nil
-				},
-				Loops: loops,
-				DiskGC: func() daemon.DiskGC {
-					if gc := localGC.Load(); gc != nil {
-						return gc
-					}
+			boot := newLogger("info")
+			// A config written by config sync has to prove it starts: an
+			// error before the daemon is up puts the last good one back.
+			configsync.Starting(inst, boot)
+			err = runDaemon(cmd.Context(), inst)
+			switch {
+			case cmd.Context().Err() != nil: // stopping: never start again
+				if errors.Is(err, daemon.ErrRestart) {
 					return nil
-				},
-			})
-			if err != nil {
+				}
+				return err
+			case errors.Is(err, daemon.ErrRestart):
+			case err != nil && configsync.Failed(inst, err, boot):
+			default:
 				return err
 			}
-			defer func() { _ = d.Close() }()
-			return d.Run(cmd.Context())
+			return reexec()
 		},
 	}
+}
+
+// reexec starts this program again in the same process, so a new config
+// takes effect without systemd seeing a restart. Every descriptor Go opens
+// is close-on-exec.
+func reexec() error {
+	exe := os.Args[0]
+	if !filepath.IsAbs(exe) {
+		var err error
+		if exe, err = os.Executable(); err != nil {
+			return err
+		}
+	}
+	return syscall.Exec(exe, os.Args, os.Environ()) //nolint:gosec // this program, with the arguments it was started with
+}
+
+// runDaemon loads the config and runs the service until ctx ends or it asks
+// to restart (daemon.ErrRestart).
+func runDaemon(ctx context.Context, inst string) error {
+	cfg, err := config.Load(config.Path(inst))
+	if err != nil {
+		return err
+	}
+	log := newLogger(cfg.LogLevel)
+	token, err := gh.Token(cfg.GitHub.TokenFile)
+	if err != nil {
+		return fmt.Errorf("token: %w", err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if cfg.Linux.Enabled {
+		if err := linux.EnsureSlice(naming.Slice(cfg.Instance), int64(cfg.Limits.MemoryBudget), int64(cfg.Limits.SwapMax)); err != nil {
+			return fmt.Errorf("job slice: %w", err)
+		}
+	}
+	binds, env, err := prepareCaches(cfg.Caches)
+	if err != nil {
+		return err
+	}
+	loops := map[string]func(context.Context) error{}
+	var localGC atomic.Pointer[imagegc.Collector] // set by MakeBackends, read by cleanup requests
+	var d *daemon.Daemon
+	syncer := configsync.New(configsync.Options{
+		Instance: cfg.Instance, Current: cfg, Log: log.With("component", "config-sync"),
+		Restart: func(reason string) { d.RequestRestart(reason) },
+	})
+	d, err = daemon.New(daemon.Options{
+		Config:     cfg,
+		Log:        log,
+		Token:      token,
+		ConfigSync: syncer,
+		Started:    func() { configsync.Started(cfg.Instance, log) },
+		MakeBackends: func(hostID string) (map[core.OS]core.Backend, daemon.WindowsPool, error) {
+			bs := map[core.OS]core.Backend{}
+			if cfg.Linux.Enabled {
+				b, err := docker.New(docker.Config{
+					Instance:         cfg.Instance,
+					Prefix:           cfg.Prefix,
+					HostID:           hostID,
+					StateDir:         cfg.StateDir,
+					Image:            cfg.Linux.RunnerImage(),
+					DockerSocket:     cfg.Linux.DockerSocket,
+					Slice:            naming.Slice(cfg.Instance),
+					RunnerUID:        cfg.Linux.RunnerUID,
+					TmpfsSize:        int64(cfg.Linux.TmpfsSize),
+					OOMScoreAdj:      cfg.Linux.OOMScoreAdj,
+					HookBinary:       exe,
+					HookDir:          daemon.HookDir(cfg.Instance),
+					AllowedBinds:     cfg.Linux.AllowedBinds,
+					PersistentNames:  cfg.Linux.PersistentNames,
+					CacheBinds:       binds,
+					CacheEnv:         env,
+					Builds:           cfg.Linux.BuiltImages(),
+					RegistryAuthFile: config.RegistryAuthPath(cfg.Instance),
+					LogLevel:         cfg.LogLevel,
+					Log:              log.With("backend", "linux"),
+				})
+				if err != nil {
+					return nil, nil, err
+				}
+				bs[core.Linux] = b
+				if len(cfg.Linux.Hosts) > 0 {
+					pool, err := newLinuxHosts(cfg, hostID, exe, b, log)
+					if err != nil {
+						return nil, nil, err
+					}
+					bs[core.Linux] = pool
+					loops["linux-hosts"] = func(ctx context.Context) error { pool.Loop(ctx); return ctx.Err() }
+				}
+				dc, err := dockerclient.NewClientWithOpts(dockerclient.WithHost("unix://"+cfg.Linux.DockerSocket), dockerclient.WithAPIVersionNegotiation())
+				if err != nil {
+					return nil, nil, err
+				}
+				// In-process proxies (no systemd) pause through the backend;
+				// out-of-process ones through the shared lock file.
+				gc, err := imagegc.New(imagegc.Config{
+					Docker:        dc,
+					Gates:         []imagegc.PullGate{b.PullGate(), pulllock.NewGate(pulllock.New(docker.PullLockPath(cfg.StateDir)))},
+					HighWatermark: cfg.ImageGC.HighWatermark,
+					Interval:      cfg.ImageGC.Interval.D(),
+					UnusedFor:     cfg.ImageGC.UnusedFor.D(),
+					Protect:       []string{cfg.Linux.RunnerImage()},
+					Log:           log.With("component", "imagegc"),
+					Volumes: imagegc.VolumeConfig{
+						Enabled: cfg.VolumeGC.Enabled,
+						MinAge:  cfg.VolumeGC.MinAge.D(),
+						Keep:    cfg.VolumeGC.Keep,
+						DryRun:  cfg.VolumeGC.DryRun,
+					},
+					Stamp: filepath.Join(cfg.StateDir, "imagegc.last"),
+				})
+				if err != nil {
+					return nil, nil, err
+				}
+				loops["imagegc"] = func(ctx context.Context) error { gc.Loop(ctx); return ctx.Err() }
+				localGC.Store(gc)
+			}
+			if cfg.MacOS.Enabled {
+				pool, err := newMacHosts(cfg, hostID, log)
+				if err != nil {
+					return nil, nil, err
+				}
+				bs[core.MacOS] = pool
+				loops["mac-hosts"] = func(ctx context.Context) error { pool.Loop(ctx); return ctx.Err() }
+			}
+			var win daemon.WindowsPool
+			if cfg.Windows.Enabled {
+				p, err := newWindowsPool(cfg, hostID, log)
+				if err != nil {
+					return nil, nil, err
+				}
+				bs[core.Windows] = p
+				win = p
+			}
+			return bs, win, nil
+		},
+		Loops: loops,
+		DiskGC: func() daemon.DiskGC {
+			if gc := localGC.Load(); gc != nil {
+				return gc
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	return d.Run(ctx)
 }
 
 // prepareCaches creates cache directories with the configured owner and

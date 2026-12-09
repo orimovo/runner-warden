@@ -179,6 +179,9 @@ func renderStatus(out io.Writer, rep daemon.StatusReport) {
 		fmt.Fprintf(out, "cpu      %s\n", l)
 	}
 	fmt.Fprintf(out, "jobs     %d held, %d parked · %d runners\n", s.Held, s.Parked, s.Runners)
+	if cs := rep.ConfigSync; cs != nil && cs.Linked() {
+		fmt.Fprintf(out, "config   %s\n", cs.Summary())
+	}
 
 	busyOn := map[string]int{}
 	machine := map[string]string{} // runner -> machine

@@ -98,7 +98,8 @@ func checkCmd() *cobra.Command {
 }
 
 func configCmd() *cobra.Command {
-	c := &cobra.Command{Use: "config", Short: "Inspect the config"}
+	c := &cobra.Command{Use: "config", Short: "Validate the config, or link it to a file in GitHub"}
+	c.AddCommand(configSourceCmd(), configSyncCmd())
 	c.AddCommand(&cobra.Command{
 		Use:   "validate [file]",
 		Short: "Validate a config file (default: the instance's)",

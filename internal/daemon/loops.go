@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/orimovo/runner-warden/internal/autocache"
+	"github.com/orimovo/runner-warden/internal/configsync"
 	"github.com/orimovo/runner-warden/internal/core"
 	"github.com/orimovo/runner-warden/internal/hookapi"
 	"github.com/orimovo/runner-warden/internal/scheduler"
@@ -611,6 +612,8 @@ type StatusReport struct {
 	// Persistent are containers that outlive runners; their memory counts as
 	// external reservation.
 	Persistent []core.PersistentContainer `json:"persistent,omitempty"`
+	// ConfigSync is where config.toml comes from and the last check.
+	ConfigSync *configsync.Status `json:"config_sync,omitempty"`
 }
 
 func (d *Daemon) handlers() hookapi.Handlers {
@@ -629,6 +632,18 @@ func (d *Daemon) handlers() hookapi.Handlers {
 		MacCleanup: d.macCleanup,
 		Update:     d.selfUpdate,
 		Cleanup:    d.cleanup,
+		ConfigSync: func(ctx context.Context, req configsync.SyncRequest) configsync.Status {
+			if d.sync == nil {
+				return configsync.Status{Result: configsync.ResultOff}
+			}
+			return d.sync.CheckNow(ctx, req)
+		},
+		ConfigSource: func(ctx context.Context, req configsync.LinkRequest) configsync.LinkResponse {
+			if d.sync == nil {
+				return configsync.LinkResponse{Error: "config sync is not available in this service"}
+			}
+			return d.sync.Link(ctx, req)
+		},
 		Kill: func(ctx context.Context, name string) error {
 			d.mu.Lock()
 			rr := d.runners[name]
@@ -652,6 +667,10 @@ func (s *RunnerStatus) setUsage(u core.Usage) {
 func (d *Daemon) status(ctx context.Context) StatusReport {
 	rep := StatusReport{Instance: d.cfg.Instance, Version: Version, Prefix: d.cfg.Prefix, HostID: d.hostID, Scheduler: d.sched.Snapshot()}
 	rep.Hostname, _ = os.Hostname()
+	if d.sync != nil {
+		cs := d.sync.Status()
+		rep.ConfigSync = &cs
+	}
 	d.mu.Lock()
 	rs := make([]runnerRec, 0, len(d.runners))
 	for _, r := range d.runners {
