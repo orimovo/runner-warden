@@ -105,8 +105,9 @@ func (r *REST) ListContainerImages(ctx context.Context) ([]Package, error) {
 		owners = append(owners, o.GetLogin())
 	}
 	var out []Package
+	container := "container"
 	for _, owner := range owners {
-		opts := &github.PackageListOptions{PackageType: github.Ptr("container"), ListOptions: github.ListOptions{PerPage: 100}}
+		opts := &github.PackageListOptions{PackageType: &container, ListOptions: github.ListOptions{PerPage: 100}}
 		var ps []*github.Package
 		var resp *github.Response
 		var err error

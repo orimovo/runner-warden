@@ -41,7 +41,7 @@ func TestSaveLoadRootOnly(t *testing.T) {
 	if b, _ := json.Marshal(l.Info()); strings.Contains(string(b), "gho_secret") {
 		t.Fatal("Info carries the token")
 	}
-	if err := os.Chmod(Path("x"), 0o644); err != nil {
+	if err := os.Chmod(Path("x"), 0o644); err != nil { //nolint:gosec // the test makes it readable on purpose
 		t.Fatal(err)
 	}
 	if _, err := Load("x"); err == nil {
