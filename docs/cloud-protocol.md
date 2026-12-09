@@ -178,6 +178,10 @@ With key `abab…ab` (`ab` 32 times):
   `1796853600`, expires `1796853720`:
   `76fd80e0a4a42f685a2cde52704d4d47547f18897dee7e830e3106dc1523cbbe`
 
+`internal/cloudlink`'s `TestSigningVectors` and the service's own agent
+tests check the same values, so a change to the signed text fails on both
+sides.
+
 ## Unlinking
 
 `runner-warden cloud unlink` sends `POST /agent/v1/unlink` (best effort)
