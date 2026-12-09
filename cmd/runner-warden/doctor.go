@@ -58,8 +58,8 @@ func printChecks(w io.Writer, rs []checkResult) {
 	tw.Flush()
 }
 
-// doctor runs host checks; live also checks the installed service.
-func doctor(ctx context.Context, cfg *config.Config, live bool) []checkResult {
+// preflight runs host checks; live also checks the installed service.
+func preflight(ctx context.Context, cfg *config.Config, live bool) []checkResult {
 	var rs []checkResult
 	add := func(name string, l checkLevel, format string, a ...any) {
 		rs = append(rs, checkResult{Name: name, Level: l, Detail: fmt.Sprintf(format, a...)})

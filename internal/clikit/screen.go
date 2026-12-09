@@ -1,10 +1,11 @@
-// Code synced from orimovo/standards@43a3bdf74369 cli/go/clikit by cli/sync.sh. DO NOT EDIT.
+// Code synced from orimovo/standards@563820b701dd cli/go/clikit by cli/sync.sh. DO NOT EDIT.
 
 package clikit
 
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -192,6 +193,10 @@ func (s *Screen) Menu(header func(compact bool) []string, title string, items []
 // and presses Enter to go back (true) or q to quit (false). Ctrl-C stops
 // the command, not this program. The command gets ScreenEnv, so a live view
 // draws here instead of opening its own screen.
+//
+// When the command fails, the last line it wrote to stderr (or why it
+// could not start) is pinned above the footer in the danger colour, so the reason
+// stays on screen even if the command cleared it or printed nothing else.
 func (s *Screen) Run(cmd *exec.Cmd) (back bool, err error) {
 	s.cooked()
 	fmt.Fprint(s.p.Out, "\x1b[H\x1b[2J\x1b[?25h")
@@ -199,8 +204,9 @@ func (s *Screen) Run(cmd *exec.Cmd) (back bool, err error) {
 		cmd.Env = os.Environ()
 	}
 	cmd.Env = append(cmd.Env, ScreenEnv+"=1")
+	tail := &tailWriter{}
 	if cmd.Stdin == nil {
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = s.p.In, s.p.Out, s.p.Out
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = s.p.In, s.p.Out, io.MultiWriter(s.p.Out, tail)
 	}
 	ints := make(chan os.Signal, 1)
 	signal.Notify(ints, os.Interrupt)
@@ -213,18 +219,14 @@ func (s *Screen) Run(cmd *exec.Cmd) (back bool, err error) {
 	if err := s.raw(); err != nil {
 		return false, err
 	}
-	foot := "enter back to the menu   q quit"
-	if runErr != nil {
-		msg := runErr.Error()
-		var exit *exec.ExitError
-		if errors.As(runErr, &exit) {
-			msg = fmt.Sprintf("failed (exit status %d): its error is above", exit.ExitCode())
-		}
-		foot = s.p.Paint(Palette.Danger, msg) + "   " + foot
-	}
+	foot := s.p.Paint(Palette.Muted, "enter back to the menu   q quit")
+	failed := failure(runErr, tail.last())
 	for {
-		_, h := s.Size()
-		fmt.Fprintf(s.p.Out, "\x1b[%d;1H\x1b[2K  %s", h, s.p.Paint(Palette.Muted, foot))
+		w, h := s.Size()
+		if failed != "" {
+			fmt.Fprintf(s.p.Out, "\x1b[%d;1H\x1b[2K  %s %s", h-1, s.p.Mark("fail"), s.p.Paint(Palette.Danger, Cut(failed, max(w-6, 10))))
+		}
+		fmt.Fprintf(s.p.Out, "\x1b[%d;1H\x1b[2K  %s", h, foot)
 		k, err := s.Key()
 		if err != nil {
 			return false, err
@@ -236,6 +238,65 @@ func (s *Screen) Run(cmd *exec.Cmd) (back bool, err error) {
 			return false, nil
 		}
 	}
+}
+
+// failure is what to pin on screen after a command: its last stderr line
+// when it failed, why it could not start, or "".
+func failure(runErr error, lastStderr string) string {
+	if runErr == nil {
+		return ""
+	}
+	if lastStderr != "" {
+		return lastStderr
+	}
+	var exit *exec.ExitError
+	if errors.As(runErr, &exit) {
+		return "" // it said why on stdout, or chose its exit status
+	}
+	return runErr.Error()
+}
+
+// tailWriter keeps the end of what was written to it.
+type tailWriter struct{ b []byte }
+
+const tailMax = 4096
+
+func (t *tailWriter) Write(p []byte) (int, error) {
+	t.b = append(t.b, p...)
+	if len(t.b) > tailMax {
+		t.b = t.b[len(t.b)-tailMax:]
+	}
+	return len(p), nil
+}
+
+// last is the last line with text in it, without colour codes or the
+// carriage returns of redrawn lines.
+func (t *tailWriter) last() string {
+	lines := strings.Split(strings.ReplaceAll(string(t.b), "\r", "\n"), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if l := strings.TrimSpace(stripANSI(lines[i])); l != "" {
+			return l
+		}
+	}
+	return ""
+}
+
+func stripANSI(s string) string {
+	var b strings.Builder
+	esc := false
+	for _, r := range s {
+		switch {
+		case esc:
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+				esc = false
+			}
+		case r == '\x1b':
+			esc = true
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // Cut shortens s to width visible cells, keeping its colour codes, and
