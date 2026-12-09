@@ -207,7 +207,7 @@ func (a *Agent) session(parent context.Context, l *Link) error {
 	go func() { errc <- a.pollLoop(ctx, l) }()
 	err := <-errc
 	cancel()
-	<-errc
+	_ = <-errc // the other loop, stopped by cancel
 	if parent.Err() == nil && errors.Is(err, context.Canceled) {
 		return nil // the link changed
 	}

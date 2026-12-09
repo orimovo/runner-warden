@@ -31,7 +31,7 @@ func (f *fakeHost) Status(context.Context) (any, error) { return map[string]any{
 func (f *fakeHost) CleanupPlan(context.Context) ([]core.CleanupHost, error) {
 	return f.plan, nil
 }
-func (f *fakeHost) Cleanup(_ context.Context, items, del []string) ([]core.CleanupHost, error) {
+func (f *fakeHost) Cleanup(_ context.Context, items, _ []string) ([]core.CleanupHost, error) {
 	f.mu.Lock()
 	f.cleaned = append(f.cleaned, items)
 	f.mu.Unlock()

@@ -131,7 +131,7 @@ func Save(instance string, l Link) error {
 	if err := l.valid(); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(l, "", "  ")
+	b, err := json.MarshalIndent(l, "", "  ") //nolint:gosec // the link file holds the host key by design; written 0600, root only
 	if err != nil {
 		return err
 	}
