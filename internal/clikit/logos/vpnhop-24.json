@@ -1,0 +1,19 @@
+{
+ "name": "vpnhop",
+ "width": 24,
+ "height": 12,
+ "rows": [
+  "- - - 42affc 2b99fc 228dfb 208bfa 1f8afa 1f8afb 1f89fa 1e88fa 1d87fb 1b87fa 1c88fa 1c88fa 1b87fb 1b86fb 1b85fa 1d87fb 2490fc 38a2fc - - -",
+  "- - 2f99fc 1177ff 0162ff 0060ff 0060ff 0061ff 0061ff 0061ff 0061ff 0060ff 0060ff 0060ff 0061ff 0064ff 0063ff 0060ff 0060ff 005fff 0c6fff 238afc - -",
+  "- 2a90fb 086aff 0054ff 0662fb 0969fb 0868fa 086afa 086bfa 086bfa 0b6dfa 096cfc 096cfa 096efa 086ffa - - 0970fc 0a6bfc 0864fb 0055ff 0462ff 207efc -",
+  "3799fa 0e6dff 0052fe 0a6bfd - - - - - - - - - - - - - - - - 0c6cfd 0053fe 0962ff 2b83fa",
+  "207afb 0156ff 045dfa - - - - - - - - - - - 03f2fb 02fdff 01fbff 01e8fa - - - 065ffb 0054ff 196efc",
+  "166bf9 0054ff 0763f9 - - - - - - - - 02e3f8 01eafa 02f6fb 01fcff 01ecfa 01eafa 01f7ff - - - 0966fb 0055ff 1163fa",
+  "1569f9 0054ff 0965fb - - - - - - - - 01e2f7 01ebfa 02f6fb 01fbff 01e9f9 01e6fa 01f5ff - - - 0a69fb 0055ff 1062f9",
+  "1a6ffc 0053ff 0661fb - - - - - - - - - - - 01f2fc 01ffff 01ffff 01e7f9 - - - 0764fb 0052ff 1569fb",
+  "2780fa 085eff 0156fe 0e77fd - - - - - - - - - - - - - - - - 0d78fd 0156fe 075dff 237dfc",
+  "- 1974fb 025bff 015bff 0b6ffc 0e7bfa - - - - - - - - - - - - 107cfc 0b71fc 025aff 035aff 1974fc -",
+  "- - 1878fd 0661ff 0059ff 015fff 0161ff 0161ff 015fff 0160ff 0162ff 0161ff 0160ff 0161ff 0162ff 0164ff 0162ff 0160ff 005eff 0057ff 055fff 1777fc - -",
+  "- - - 2084fc 1071fc 0968fa 0864fa 0863fa 0763fa 0663fa 0764fa 0764fa 0663fb 0764fa 0764fa 0764fa 0765fa 0764fb 0868fb 0e6ffd 1b81fc - - -"
+ ]
+}

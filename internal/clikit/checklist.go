@@ -1,9 +1,10 @@
-// Code synced from orimovo/standards@e45ccd948393 cli/go/clikit by cli/sync.sh. DO NOT EDIT.
+// Code synced from orimovo/standards@fd45c74e2aa2 cli/go/clikit by cli/sync.sh. DO NOT EDIT.
 
 package clikit
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"golang.org/x/term"
@@ -57,68 +58,35 @@ func Checklist(p Profile, title string, rows []Check, summary func([]Check) stri
 			}
 		}
 	}
-	lw := 0
-	for _, r := range rows {
-		if !r.Header {
-			lw = max(lw, visibleWidth(r.Label))
-		}
+	// The list gets a screen of its own (the menu's, when it runs inside
+	// one): every frame is drawn from the top, cut to the width, and rows
+	// scroll, so a long list or long rows never wrap and smear the redraw.
+	if !InScreen() {
+		fmt.Fprint(p.Out, "\x1b[?1049h")
 	}
-	box := func(on bool) string {
-		switch {
-		case on && p.Unicode:
-			return p.Paint(Palette.Accent, "[✓]")
-		case on:
-			return p.Paint(Palette.Accent, "[x]")
-		}
-		return p.Paint(Palette.Muted, "[ ]")
-	}
-	drawn := 0
+	top := 0
 	draw := func() {
-		if drawn > 0 {
-			fmt.Fprintf(p.Out, "\x1b[%dA", drawn)
-		}
-		lines := []string{"  " + title, ""}
-		for i, r := range rows {
-			if r.Header {
-				if i > 0 {
-					lines = append(lines, "")
-				}
-				lines = append(lines, "  "+r.Label)
-				continue
-			}
-			mark := "  "
-			if i == cur {
-				mark = p.Mark("pick") + " "
-			}
-			label := pad(r.Label, lw+2)
-			if i == cur {
-				label = p.Highlight(label)
-			}
-			line := "  " + mark + box(r.Checked) + " " + label + " " + pad(r.Detail, 10)
-			if r.Tag != "" {
-				line += "  " + p.Paint(r.TagColor, r.Tag)
-			}
-			lines = append(lines, line)
-		}
-		lines = append(lines, "")
-		if summary != nil {
-			lines = append(lines, "  "+summary(rows))
-		}
-		keys := "↑↓ move   space tick   a tick auto   n none   enter go   q quit"
-		if !p.Unicode {
-			keys = "up/down move   space tick   a tick auto   n none   enter go   q quit"
-		}
-		lines = append(lines, "  "+p.Paint(Palette.Muted, keys))
+		w, h := outSize(p)
+		var lines []string
+		lines, top = checklistFrame(p, title, rows, cur, top, w, h, summary)
+		var b strings.Builder
+		b.WriteString("\x1b[H")
 		for i, l := range lines {
-			fmt.Fprint(p.Out, "\r\x1b[2K"+l)
+			b.WriteString(l + "\x1b[K")
 			if i < len(lines)-1 {
-				fmt.Fprint(p.Out, "\r\n")
+				b.WriteString("\r\n")
 			}
 		}
-		fmt.Fprint(p.Out, "\x1b[J")
-		drawn = len(lines) - 1
+		b.WriteString("\x1b[J")
+		fmt.Fprint(p.Out, b.String())
 	}
-	finish := func() { fmt.Fprint(p.Out, "\r\n") }
+	finish := func() {
+		if InScreen() {
+			fmt.Fprint(p.Out, "\x1b[H\x1b[2J")
+		} else {
+			fmt.Fprint(p.Out, "\x1b[?1049l")
+		}
+	}
 
 	buf := make([]byte, 8)
 	draw()
@@ -147,6 +115,9 @@ func Checklist(p Profile, title string, rows []Check, summary func([]Check) stri
 			}
 		case "\r", "\n":
 			finish()
+			if summary != nil {
+				fmt.Fprintf(p.Out, "  %s\r\n", summary(rows))
+			}
 			return rows, nil
 		case "q", "\x1b", "\x03":
 			finish()
@@ -154,4 +125,99 @@ func Checklist(p Profile, title string, rows []Check, summary func([]Check) stri
 		}
 		draw()
 	}
+}
+
+// outSize is the output terminal's width and height, or p.Width by 24.
+func outSize(p Profile) (w, h int) {
+	if f, ok := p.Out.(*os.File); ok {
+		if w, h, err := term.GetSize(int(f.Fd())); err == nil && w > 0 && h > 0 {
+			return w, h
+		}
+	}
+	return max(p.Width, 20), 24
+}
+
+// checklistFrame lays out one frame of a checklist w columns by h rows:
+// title, the rows that fit (scrolled from top so the cursor row and,
+// where it fits, its group's header show), then summary and keys pinned at
+// the bottom. Each row is box, size, tag and label, in that order, so the
+// size and tag never fall off the edge; the label is cut to what is left.
+// It returns the lines and the scroll offset to keep for the next frame.
+func checklistFrame(p Profile, title string, rows []Check, cur, top, w, h int, summary func([]Check) string) ([]string, int) {
+	dw, tw := 0, 0
+	for _, r := range rows {
+		if !r.Header {
+			dw = max(dw, visibleWidth(r.Detail))
+			tw = max(tw, visibleWidth(r.Tag))
+		}
+	}
+	box := func(on bool) string {
+		switch {
+		case on && p.Unicode:
+			return p.Paint(Palette.Accent, "[✓]")
+		case on:
+			return p.Paint(Palette.Accent, "[x]")
+		}
+		return p.Paint(Palette.Muted, "[ ]")
+	}
+	var body []string
+	at := -1  // body line of the cursor row
+	head := 0 // body line of the cursor row's header
+	for i, r := range rows {
+		if r.Header {
+			if i > 0 {
+				body = append(body, "")
+			}
+			if i < cur {
+				head = len(body)
+			}
+			body = append(body, Cut("  "+r.Label, w-1))
+			continue
+		}
+		mark := "  "
+		if i == cur {
+			mark = p.Mark("pick") + " "
+			at = len(body)
+		}
+		line := "  " + mark + box(r.Checked) + " " + strings.Repeat(" ", dw-visibleWidth(r.Detail)) + r.Detail
+		if tw > 0 {
+			line += "  " + p.Paint(r.TagColor, r.Tag) + strings.Repeat(" ", tw-visibleWidth(r.Tag))
+		}
+		label := Cut(r.Label, max(w-1-visibleWidth(line)-2, 8))
+		if i == cur {
+			label = p.Highlight(label)
+		}
+		body = append(body, line+"  "+label)
+	}
+	keys := "↑↓ move   space tick   a tick auto   n none   enter go   q quit"
+	if !p.Unicode {
+		keys = "up/down move   space tick   a tick auto   n none   enter go   q quit"
+	}
+	foot := []string{""}
+	if summary != nil {
+		foot = append(foot, Cut("  "+summary(rows), w-1))
+	}
+	foot = append(foot, Cut("  "+p.Paint(Palette.Muted, keys), w-1))
+	room := max(h-2-len(foot), 1)
+	if len(body) <= room {
+		top = 0
+	} else {
+		if at >= 0 && at >= top+room {
+			top = at - room + 1
+		}
+		if at >= 0 && at < top {
+			top = at
+		}
+		if at >= 0 && head < top && at-head < room {
+			top = head
+		}
+		top = min(max(top, 0), len(body)-room)
+	}
+	out := []string{Cut("  "+title, w-1), ""}
+	shown := body[top:min(top+room, len(body))]
+	out = append(out, shown...)
+	for len(out) < h-len(foot) {
+		out = append(out, "")
+	}
+	return append(out, foot...), top
 }
