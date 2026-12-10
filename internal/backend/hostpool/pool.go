@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/orimovo/runner-warden/internal/autocache"
+	"github.com/orimovo/runner-warden/internal/console"
 	"github.com/orimovo/runner-warden/internal/core"
 )
 
@@ -273,6 +274,22 @@ func (p *Pool) Stats(ctx context.Context, hd core.Handle) (core.Usage, error) {
 	return b.Stats(ctx, hd)
 }
 
+// errNoConsole: the backend a runner is on cannot read job consoles.
+var errNoConsole = errors.New("this backend cannot read job output")
+
+// Console implements core.ConsoleReader via the runner's host.
+func (p *Pool) Console(ctx context.Context, hd core.Handle) ([]console.File, error) {
+	b, _, hd, err := p.route(hd)
+	if err != nil {
+		return nil, err
+	}
+	r, ok := b.(core.ConsoleReader)
+	if !ok {
+		return nil, errNoConsole
+	}
+	return r.Console(ctx, hd)
+}
+
 // Stop implements core.Backend.
 func (p *Pool) Stop(ctx context.Context, hd core.Handle, grace time.Duration) error {
 	b, _, hd, err := p.route(hd)
@@ -398,3 +415,5 @@ func (p *Pool) Persistent(ctx context.Context) ([]core.PersistentContainer, erro
 // Member returns the named host, for features only some members have
 // (cleanup plans); nil when there is none.
 func (p *Pool) Member(name string) Member { return p.hosts[name] }
+
+var _ core.ConsoleReader = (*Pool)(nil)

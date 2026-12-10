@@ -51,6 +51,17 @@ func dispatch(ctx context.Context, b AgentBackend, req Request, resp *Response) 
 		u, err := b.Stats(ctx, *req.Handle)
 		resp.Usage = u
 		return err
+	case OpConsole:
+		if req.Handle == nil {
+			return errors.New("console: no handle")
+		}
+		r, ok := b.(core.ConsoleReader)
+		if !ok {
+			return errors.New("console: this agent cannot read job output")
+		}
+		files, err := r.Console(ctx, *req.Handle)
+		resp.Console = files
+		return err
 	case OpStop:
 		if req.Handle == nil {
 			return errors.New("stop: no handle")

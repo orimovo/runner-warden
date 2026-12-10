@@ -18,6 +18,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
 	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/console"
 	"github.com/orimovo/runner-warden/internal/core"
 	"github.com/orimovo/runner-warden/internal/naming"
 )
@@ -674,5 +675,29 @@ func TestPeekDoesNotClaim(t *testing.T) {
 	}
 	if vm, mem, up := f.pool.Peek(core.Target{Owner: "x"}); vm != "" && up || mem < 0 {
 		t.Fatalf("%q", vm)
+	}
+}
+
+func TestConsoleReadsPagesInTheGuest(t *testing.T) {
+	f := newFixture(t, 3)
+	ctx := context.Background()
+	h, err := f.pool.Start(ctx, spec("r1", "a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var script string
+	f.ex.handler = func(s, _ string) (string, string, int, error) {
+		script = s
+		return console.Mark + "a_b_1.log 9\nline one\n", "", 0, nil
+	}
+	files, err := f.pool.Console(ctx, h)
+	if err != nil || len(files) != 1 || files[0].Name != "a_b_1.log" || files[0].Size != 9 || string(files[0].Data) != "line one" {
+		t.Fatalf("console: %v %+v", err, files)
+	}
+	if !strings.Contains(script, `\_diag\pages'`) || !strings.Contains(script, "Sort-Object LastWriteTime -Descending") {
+		t.Fatalf("script: %s", script)
+	}
+	if _, err := f.pool.Console(ctx, core.Handle{RunnerName: "nope"}); err == nil {
+		t.Fatal("read an unknown runner")
 	}
 }

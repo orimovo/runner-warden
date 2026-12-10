@@ -3,12 +3,14 @@ package docker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/docker/docker/api/types/container"
 
+	"github.com/orimovo/runner-warden/internal/console"
 	"github.com/orimovo/runner-warden/internal/core"
 	"github.com/orimovo/runner-warden/internal/naming"
 )
@@ -155,3 +157,13 @@ func (b *Backend) apiSample(ctx context.Context, id string) (cgroupSample, bool)
 	}
 	return s, true
 }
+
+// Console implements core.ConsoleReader: the runner dir is on this host.
+func (b *Backend) Console(_ context.Context, h core.Handle) ([]console.File, error) {
+	if !naming.ValidRunnerName(b.cfg.Prefix, b.cfg.HostID, h.RunnerName) {
+		return nil, errors.New("not one of this instance's runners: " + h.RunnerName)
+	}
+	return console.ReadDir(filepath.Join(b.runnerDir(h.RunnerName), "_diag", "pages"))
+}
+
+var _ core.ConsoleReader = (*Backend)(nil)

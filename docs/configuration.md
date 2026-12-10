@@ -530,6 +530,19 @@ only; `runner-warden cloud unlink` removes it.
 #   "all"        also cleanup items that need their name typed (Tart VMs,
 #                base images), and only with that name sent along
 actions = "safe"
+# Send a running job's console output while someone has that job open in
+# the dashboard (default false). See "Job output" in cloud-protocol.md.
+job_logs = false
 ```
+
+With `job_logs = true`, opening a job in the dashboard shows its steps'
+output as the runner writes it. Only that one job's output is sent, only
+while it is open, and only the tail: the newest 300 lines of the steps the
+runner still has on disk (it uploads a step's output to GitHub and deletes
+it when the step ends). Secrets the runner knows about are already masked as
+`***`, as on GitHub; anything a job prints that the runner does not know is
+a secret is sent as printed. Cloud keeps it in memory for a few minutes and
+never stores it. Works for every backend: Docker, Linux hosts, Mac VMs and
+Windows VMs (a Linux host's agent needs this release too).
 
 What a linked host sends and accepts is in [cloud-protocol.md](cloud-protocol.md).

@@ -6,6 +6,7 @@ import (
 
 	"github.com/orimovo/runner-warden/internal/cloudlink"
 	"github.com/orimovo/runner-warden/internal/configsync"
+	"github.com/orimovo/runner-warden/internal/console"
 	"github.com/orimovo/runner-warden/internal/core"
 	gh "github.com/orimovo/runner-warden/internal/github"
 	"github.com/orimovo/runner-warden/internal/hookapi"
@@ -62,6 +63,8 @@ func (c cloudHost) Update(ctx context.Context, version string) (any, error) {
 // until the instance is linked.
 func (d *Daemon) newCloud() *cloudlink.Agent {
 	a := cloudlink.New(d.cfg.Instance, Version, cloudHost{d.controlHandlers()}, d.cfg.CloudActions, d.log.With("component", "cloud"))
+	a.JobLogs = d.cfg.CloudJobLogs
+	a.Console = d.jobConsole
 	if s, ok := d.rest.(runJobLister); ok {
 		a.Steps = func(ctx context.Context, owner, repo string, runID int64) ([]cloudlink.RunJob, error) {
 			got, err := s.RunJobs(ctx, owner, repo, runID)
@@ -81,6 +84,31 @@ func (d *Daemon) newCloud() *cloudlink.Agent {
 		}
 	}
 	return a
+}
+
+// jobConsole reads the console output of the job runner is running, from
+// whichever backend the runner is on.
+func (d *Daemon) jobConsole(ctx context.Context, runner string) ([]console.Section, error) {
+	d.mu.Lock()
+	rr := d.runners[runner]
+	var b core.Backend
+	var h core.Handle
+	if rr != nil {
+		b, h = d.backends[rr.lane.OS], rr.handle
+	}
+	d.mu.Unlock()
+	if b == nil {
+		return nil, errors.New("no such runner: " + runner)
+	}
+	r, ok := b.(core.ConsoleReader)
+	if !ok {
+		return nil, errors.New("this backend cannot read job output")
+	}
+	files, err := r.Console(ctx, h)
+	if err != nil {
+		return nil, err
+	}
+	return console.Sections(files), nil
 }
 
 // runJobLister lists a run's jobs and their steps from GitHub, for the

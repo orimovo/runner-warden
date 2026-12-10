@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/orimovo/runner-warden/internal/autocache"
+	"github.com/orimovo/runner-warden/internal/console"
 	"github.com/orimovo/runner-warden/internal/core"
 )
 
@@ -208,6 +209,12 @@ func (h *Host) Stats(ctx context.Context, hd core.Handle) (core.Usage, error) {
 	return resp.Usage, err
 }
 
+// Console implements core.ConsoleReader: the agent on the host reads it.
+func (h *Host) Console(ctx context.Context, hd core.Handle) ([]console.File, error) {
+	resp, err := h.call(ctx, Request{Op: OpConsole, Handle: &hd})
+	return resp.Console, err
+}
+
 // Stop implements core.Backend.
 func (h *Host) Stop(ctx context.Context, hd core.Handle, grace time.Duration) error {
 	_, err := h.call(ctx, Request{Op: OpStop, Handle: &hd, Grace: grace})
@@ -247,3 +254,5 @@ func errOr(err error, code int) error {
 	}
 	return fmt.Errorf("exit status %d", code)
 }
+
+var _ core.ConsoleReader = (*Host)(nil)
