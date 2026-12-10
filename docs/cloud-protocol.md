@@ -81,8 +81,9 @@ stops, marks the link revoked, and waits for `cloud link` again.
 `status` is the daemon's status report as the CLI sees it: lanes, jobs,
 runners and their memory, budgets, linked hosts and their disks, Mac tool
 caches, config-sync state, and the GitHub link's login (never its token).
-`cleanup` is sent when there is a new plan (every 15 minutes, and after a
-cleanup command).
+`cleanup` is sent when there is a new plan: every 15 minutes, and at once
+after a `cleanup.plan` command or once a `cleanup` command's result is sent
+(the host plans again, so what it removed no longer shows).
 
 Answer:
 

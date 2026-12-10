@@ -103,6 +103,7 @@ func (a *Agent) run(ctx context.Context, c Command, progress func(Progress)) (an
 		plan, err := a.host().CleanupPlan(ctx)
 		if err == nil {
 			a.setPlan(plan)
+			a.kick() // the dashboard is waiting for it
 		}
 		return plan, err
 	case ActCleanup:
@@ -368,4 +369,17 @@ func mergeHost(out []core.CleanupHost, h core.CleanupHost) []core.CleanupHost {
 		return out
 	}
 	return append(out, h)
+}
+
+// replan sizes every host again after a cleanup and reports it now: the
+// plan made before the cleanup still lists what it removed, and would stay
+// on the dashboard until the next scheduled plan.
+func (a *Agent) replan(ctx context.Context) {
+	plan, err := a.host().CleanupPlan(ctx)
+	if err != nil {
+		a.Log.Debug("cloud: cleanup plan after cleanup failed", "error", err.Error())
+		return
+	}
+	a.setPlan(plan)
+	a.kick()
 }

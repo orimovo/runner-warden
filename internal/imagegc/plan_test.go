@@ -80,7 +80,7 @@ func TestRunReportsItsCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := strings.Join(lines, "\n")
-	if !strings.Contains(got, "docker image rm old:1") || !strings.Contains(got, "docker builder prune --force --filter until=") {
+	if !strings.Contains(got, "docker image rm old:1") || !strings.Contains(got, "docker builder prune --all --force --filter until=") {
 		t.Fatalf("command log:\n%s", got)
 	}
 }
