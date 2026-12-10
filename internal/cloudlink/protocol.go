@@ -38,6 +38,17 @@ type EnrolRequest struct {
 	Version  string `json:"version"`
 	OS       string `json:"os"`
 	Arch     string `json:"arch"`
+	// Previous is the link this host had with the same service, sent when
+	// it links again: the service then keeps the host's record (its id,
+	// history and charts) in place of adding a second one.
+	Previous *PreviousLink `json:"previous,omitempty"`
+}
+
+// PreviousLink proves which host record a re-link continues: its id and
+// the token it was given.
+type PreviousLink struct {
+	HostID string `json:"host_id"`
+	Token  string `json:"token"`
 }
 
 // EnrolResponse is the new host's identity.

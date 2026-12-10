@@ -64,7 +64,7 @@ type finding struct {
 }
 
 // sections in the order they are shown.
-var sections = []string{"Service", "Access", "Config", "Config from GitHub", "GitHub", "This host", "Linked hosts", "Release"}
+var sections = []string{"Service", "Access", "Config", "Config from GitHub", "Cloud", "GitHub", "This host", "Linked hosts", "Release"}
 
 // doctorReport is everything one run found.
 type doctorReport struct {

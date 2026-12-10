@@ -114,7 +114,7 @@ func runDaemon(ctx context.Context, inst string) error {
 		Log:        log,
 		Token:      token,
 		ConfigSync: syncer,
-		Started:    func() { configsync.Started(cfg.Instance, log) },
+		Started:    syncer.Started,
 		MakeBackends: func(hostID string) (map[core.OS]core.Backend, daemon.WindowsPool, error) {
 			bs := map[core.OS]core.Backend{}
 			if cfg.Linux.Enabled {

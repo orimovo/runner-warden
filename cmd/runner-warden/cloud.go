@@ -31,11 +31,71 @@ func cloudCmd() *cobra.Command {
 			"rebuilt) or \"all\".",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return cloudStatus(cmd.Context(), cmd.OutOrStdout(), false)
+			if !ui.Interactive {
+				return cloudStatus(cmd.Context(), cmd.OutOrStdout(), false)
+			}
+			return cloudMenu(cmd)
 		},
 	}
 	c.AddCommand(cloudLinkCmd(), cloudUnlinkCmd(), cloudStatusCmd())
 	return c
+}
+
+// cloudMenu is `cloud` on a terminal: the link as it stands, then what can
+// be done with it.
+func cloudMenu(cmd *cobra.Command) error {
+	out := cmd.OutOrStdout()
+	cl, err := controlClient()
+	if err != nil {
+		return err
+	}
+	cur, err := cl.CloudLink(cmd.Context(), hookapi.CloudLinkRequest{})
+	if err != nil {
+		return fmt.Errorf("daemon not reachable: %w", err)
+	}
+	if resp := cur.Error; resp != "" {
+		return errors.New(resp)
+	}
+	fmt.Fprintf(out, "  Cloud: %s\n\n", cloudLine(cur.Link))
+	choices := cloudChoices(cur.Link)
+	i, err := clikit.Select(ui, "What do you want to do?", choices)
+	if errors.Is(err, clikit.ErrCancelled) {
+		return exitCode(130)
+	}
+	if err != nil {
+		return err
+	}
+	var sub *cobra.Command
+	switch choices[i].Label {
+	case "Unlink":
+		sub = cloudUnlinkCmd()
+	case "Link", "Link again":
+		sub = cloudLinkCmd()
+	default: // keep it
+		return nil
+	}
+	sub.SetContext(cmd.Context())
+	sub.SetOut(out)
+	sub.SetArgs(nil)
+	return sub.RunE(sub, nil)
+}
+
+// cloudChoices are what the link offers: link when there is none; keep,
+// link again (with a new code: the dashboard keeps the host's record) or
+// unlink when there is one.
+func cloudChoices(l cloudlink.Info) []clikit.Item {
+	if !l.Linked {
+		return []clikit.Item{{Label: "Link", Hint: "with the code from the dashboard's Add host", Command: "runner-warden cloud link"}}
+	}
+	again := clikit.Item{Label: "Link again", Hint: "with a new code from Add host; the dashboard keeps this host's history", Command: "runner-warden cloud link"}
+	if l.Revoked != "" {
+		return []clikit.Item{again, {Label: "Unlink", Hint: "forget the link on this host", Command: "runner-warden cloud unlink"}}
+	}
+	return []clikit.Item{
+		{Label: "Keep it", Hint: "change nothing", Command: "runner-warden cloud status"},
+		again,
+		{Label: "Unlink", Hint: "stop reporting and forget the link", Command: "runner-warden cloud unlink"},
+	}
 }
 
 func cloudLinkCmd() *cobra.Command {
