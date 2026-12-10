@@ -157,3 +157,12 @@ func TestWizardRefusesBadInput(t *testing.T) {
 		}
 	}
 }
+
+func TestNoInstanceNamesLinkedHosts(t *testing.T) {
+	msg := errNoInstance.Error()
+	for _, want := range []string{"linked host", "run this command there", "runner-warden setup"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("message %q lacks %q", msg, want)
+		}
+	}
+}

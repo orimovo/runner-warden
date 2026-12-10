@@ -85,6 +85,13 @@ func versionCmd() *cobra.Command {
 	return c
 }
 
+// errNoInstance is what a machine without runner-warden of its own hears. A
+// host that another runner-warden drives over SSH (a [[linux.host]]) is the
+// usual case, so the message names that before setup.
+var errNoInstance = errors.New("runner-warden is not set up on this machine. " +
+	"If another runner-warden drives it over SSH (a linked host), run this command there instead; " +
+	"otherwise run `sudo runner-warden setup`")
+
 // resolveInstance returns --instance, or the single configured instance.
 func resolveInstance() (string, error) {
 	if instanceFlag != "" {
@@ -104,7 +111,7 @@ func resolveInstance() (string, error) {
 	}
 	switch len(entries) {
 	case 0:
-		return "", errors.New("no instance configured; run `runner-warden setup`")
+		return "", errNoInstance
 	case 1:
 		return filepath.Base(filepath.Dir(entries[0])), nil
 	default:
