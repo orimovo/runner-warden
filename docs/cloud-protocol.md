@@ -168,6 +168,24 @@ be typed. Nothing in the `confirm` class ever runs automatically.
 
 `refused` means nothing was changed.
 
+### Progress
+
+While a `cleanup` runs, the agent sends its progress so the dashboard can
+draw a bar. It runs the picked items one at a time, in the plan's order,
+and sends `POST /agent/v1/progress` before each item and once at the end:
+
+```json
+{"command_id":"cmd_…","done":1,"total":3,"bytes":8000000000,
+ "total_bytes":20000000000,"freed":7400000000,
+ "current":"kyle-mac/caches","label":"guest caches",
+ "steps":[{"item":"home-ci/images","label":"unused Docker images","freed":7400000000}]}
+```
+
+`bytes` and `total_bytes` are the plan's sizes (an item that can't be sized
+counts 0); `freed` is measured. Each send carries everything so far, so a
+lost one costs nothing. Sends are best effort: an error doesn't stop the
+command, and the service answers `204`. The result still follows as usual.
+
 ## Test vectors
 
 With key `abab…ab` (`ab` 32 times):

@@ -279,7 +279,14 @@ func (a *Agent) pollLoop(ctx context.Context, l *Link) error {
 			return err
 		}
 		for _, c := range resp.Commands {
-			res := a.handle(ctx, l.Key, l.HostID, c)
+			// Progress is best effort: an older service has no such path,
+			// and a lost one is made good by the next or the result.
+			progress := func(p Progress) {
+				if err := a.call(ctx, l, http.MethodPost, PathProgress, p, nil); err != nil {
+					a.Log.Debug("cloud: progress not sent", "id", p.CommandID, "error", err.Error())
+				}
+			}
+			res := a.handle(ctx, l.Key, l.HostID, c, progress)
 			if res == nil {
 				continue // already ran
 			}
@@ -291,7 +298,7 @@ func (a *Agent) pollLoop(ctx context.Context, l *Link) error {
 }
 
 // handle verifies and runs one command; nil for a repeat.
-func (a *Agent) handle(ctx context.Context, key, hostID string, c Command) *Result {
+func (a *Agent) handle(ctx context.Context, key, hostID string, c Command, progress func(Progress)) *Result {
 	now := a.now()
 	a.mu.Lock()
 	for id, exp := range a.seen {
@@ -314,7 +321,7 @@ func (a *Agent) handle(ctx context.Context, key, hostID string, c Command) *Resu
 	a.Log.Info("cloud command", "id", c.ID, "action", c.Action, "by", c.Actor)
 	cctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	out, err := a.run(cctx, c)
+	out, err := a.run(cctx, c, progress)
 	switch {
 	case errors.Is(err, errRefused):
 		a.Log.Warn("cloud command refused", "id", c.ID, "action", c.Action, "error", err.Error())

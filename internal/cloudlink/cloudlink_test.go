@@ -32,7 +32,10 @@ func (f *fakeHost) Cleanup(_ context.Context, items, _ []string) ([]core.Cleanup
 	f.mu.Lock()
 	f.cleaned = append(f.cleaned, items)
 	f.mu.Unlock()
-	return nil, nil
+	if len(items) == 1 && items[0] == "home-ci/images" {
+		return []core.CleanupHost{{Host: "home-ci", Freed: 7e9, Done: []string{"images"}}}, nil
+	}
+	return []core.CleanupHost{{Host: "home-ci", Done: []string{strings.TrimPrefix(items[0], "home-ci/")}}}, nil
 }
 func (f *fakeHost) MacCleanup(context.Context, string) (any, error) { return nil, nil }
 func (f *fakeHost) Drain(on bool) error {
@@ -46,7 +49,7 @@ func (f *fakeHost) ConfigSync(context.Context) (any, error)     { return nil, ni
 func (f *fakeHost) Update(context.Context, string) (any, error) { return nil, nil }
 
 var plan = []core.CleanupHost{{Host: "home-ci", Items: []core.CleanupItem{
-	{ID: "images", Class: core.CleanAuto},
+	{ID: "images", Label: "unused Docker images", Bytes: 8e9, Class: core.CleanAuto},
 	{ID: "volumes", Class: core.CleanReview},
 	{ID: "vm:base", Class: core.CleanConfirm, Name: "macos-base"},
 }}}
@@ -59,12 +62,13 @@ type fakeCloud struct {
 	queue    []Command
 	results  chan Result
 	reports  chan Report
+	progress chan Progress
 	revoked  bool
 	unlinked bool
 }
 
 func newCloud(t *testing.T) (*fakeCloud, *httptest.Server) {
-	fc := &fakeCloud{t: t, key: strings.Repeat("ab", 32), results: make(chan Result, 10), reports: make(chan Report, 10)}
+	fc := &fakeCloud{t: t, key: strings.Repeat("ab", 32), results: make(chan Result, 10), reports: make(chan Report, 10), progress: make(chan Progress, 20)}
 	srv := httptest.NewServer(http.HandlerFunc(fc.serve))
 	t.Cleanup(srv.Close)
 	return fc, srv
@@ -123,6 +127,10 @@ func (fc *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 		var res Result
 		_ = json.Unmarshal(body, &res)
 		fc.results <- res
+	case PathProgress:
+		var p Progress
+		_ = json.Unmarshal(body, &p)
+		fc.progress <- p
 	case PathUnlink:
 		fc.mu.Lock()
 		fc.unlinked = true
@@ -205,10 +213,45 @@ func TestLinkReportsAndRunsSignedCommands(t *testing.T) {
 		t.Fatalf("cleanup: %+v", r)
 	}
 	h.mu.Lock()
-	if !*h.drained || len(h.cleaned) != 1 {
+	if !*h.drained || len(h.cleaned) != 2 {
 		t.Fatalf("drained %v cleaned %v", *h.drained, h.cleaned)
 	}
 	h.mu.Unlock()
+}
+
+func TestCleanupRunsItemByItemAndSendsProgress(t *testing.T) {
+	fc, _, h := setup(t, config.CloudSafe)
+	// Listed out of the plan's order: they run in the plan's order.
+	fc.send(Command{ID: "p1", Action: ActCleanup, Args: `{"items":["home-ci/volumes","home-ci/images"]}`})
+	r := fc.result(t)
+	if !r.OK {
+		t.Fatalf("cleanup: %+v", r)
+	}
+	var got []Progress
+	for len(fc.progress) > 0 {
+		got = append(got, <-fc.progress)
+	}
+	if len(got) != 3 {
+		t.Fatalf("want 3 progress sends (before each step, then the end), got %+v", got)
+	}
+	if g := got[0]; g.CommandID != "p1" || g.Done != 0 || g.Total != 2 || g.TotalBytes != 8e9 || g.Current != "home-ci/images" || g.Label != "unused Docker images" {
+		t.Errorf("first: %+v", g)
+	}
+	if g := got[1]; g.Done != 1 || g.Bytes != 8e9 || g.Freed != 7e9 || g.Current != "home-ci/volumes" || len(g.Steps) != 1 {
+		t.Errorf("second: %+v", g)
+	}
+	if g := got[2]; g.Done != 2 || g.Current != "" || len(g.Steps) != 2 || g.Steps[1].Item != "home-ci/volumes" {
+		t.Errorf("last: %+v", g)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.cleaned) != 2 || h.cleaned[0][0] != "home-ci/images" || h.cleaned[1][0] != "home-ci/volumes" {
+		t.Fatalf("cleaned %v", h.cleaned)
+	}
+	out, _ := json.Marshal(r.Output)
+	if !strings.Contains(string(out), `"freed":7000000000`) || !strings.Contains(string(out), `"done":["images","volumes"]`) {
+		t.Errorf("merged output: %s", out)
+	}
 }
 
 func TestRefusals(t *testing.T) {

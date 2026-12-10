@@ -18,6 +18,7 @@ const (
 	PathReport   = "/agent/v1/report"
 	PathCommands = "/agent/v1/commands"
 	PathResults  = "/agent/v1/results"
+	PathProgress = "/agent/v1/progress"
 	PathUnlink   = "/agent/v1/unlink"
 )
 
@@ -79,6 +80,30 @@ type Command struct {
 // CommandsResponse is a long poll's answer.
 type CommandsResponse struct {
 	Commands []Command `json:"commands"`
+}
+
+// Progress is a running command's state so far, sent before each step and
+// once at the end, so the dashboard can draw a bar. Each send carries all
+// of it: a lost one costs nothing.
+type Progress struct {
+	CommandID  string         `json:"command_id"`
+	Done       int            `json:"done"`              // steps finished
+	Total      int            `json:"total"`             // steps in all
+	Bytes      int64          `json:"bytes"`             // the plan's size of the finished steps
+	TotalBytes int64          `json:"total_bytes"`       // the plan's size of every step, as far as known
+	Freed      int64          `json:"freed"`             // measured so far
+	Current    string         `json:"current,omitempty"` // the step running now ("host/id")
+	Label      string         `json:"label,omitempty"`
+	Steps      []ProgressStep `json:"steps,omitempty"` // finished steps, in order
+}
+
+// ProgressStep is one finished step of a running command.
+type ProgressStep struct {
+	Item  string   `json:"item"`
+	Label string   `json:"label,omitempty"`
+	Freed int64    `json:"freed,omitempty"`
+	Kept  []string `json:"kept,omitempty"`
+	Error string   `json:"error,omitempty"`
 }
 
 // Result is a command's outcome.
