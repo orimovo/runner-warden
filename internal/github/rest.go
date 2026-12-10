@@ -209,16 +209,36 @@ type JobStep struct {
 	CompletedAt time.Time
 }
 
-// JobSteps fetches a workflow job's steps.
-func (r *REST) JobSteps(ctx context.Context, owner, repo string, jobID int64) ([]JobStep, error) {
-	j, resp, err := r.c.Actions.GetWorkflowJobByID(ctx, owner, repo, jobID)
-	if err != nil {
-		return nil, wrap("get job", resp, err)
-	}
-	out := make([]JobStep, 0, len(j.Steps))
-	for _, s := range j.Steps {
-		out = append(out, JobStep{Number: s.GetNumber(), Name: s.GetName(), Status: s.GetStatus(),
-			Conclusion: s.GetConclusion(), StartedAt: s.GetStartedAt().Time, CompletedAt: s.GetCompletedAt().Time})
+// RunJob is one job of a workflow run, with its steps.
+type RunJob struct {
+	ID     int64
+	Name   string
+	Runner string // the runner that took it, once taken
+	Status string
+	Steps  []JobStep
+}
+
+// RunJobs lists a run's latest jobs with their steps.
+func (r *REST) RunJobs(ctx context.Context, owner, repo string, runID int64) ([]RunJob, error) {
+	var out []RunJob
+	opts := &github.ListWorkflowJobsOptions{Filter: "latest", ListOptions: github.ListOptions{PerPage: 100}}
+	for page := 0; page < 5; page++ {
+		got, resp, err := r.c.Actions.ListWorkflowJobs(ctx, owner, repo, runID, opts)
+		if err != nil {
+			return nil, wrap("list run jobs", resp, err)
+		}
+		for _, j := range got.Jobs {
+			rj := RunJob{ID: j.GetID(), Name: j.GetName(), Runner: j.GetRunnerName(), Status: j.GetStatus()}
+			for _, s := range j.Steps {
+				rj.Steps = append(rj.Steps, JobStep{Number: s.GetNumber(), Name: s.GetName(), Status: s.GetStatus(),
+					Conclusion: s.GetConclusion(), StartedAt: s.GetStartedAt().Time, CompletedAt: s.GetCompletedAt().Time})
+			}
+			out = append(out, rj)
+		}
+		if resp == nil || resp.NextPage == 0 {
+			break
+		}
+		opts.Page = resp.NextPage
 	}
 	return out, nil
 }

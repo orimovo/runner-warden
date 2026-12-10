@@ -443,19 +443,25 @@ func TestCleanupStreamsCommandLinesWhileAStepRuns(t *testing.T) {
 }
 
 func TestReportNowSendsRunningJobsSteps(t *testing.T) {
+	// runner-warden's job ids are scale-set UUIDs, not GitHub's: each job is
+	// found in its run's jobs by the runner that took it.
 	h := &fakeHost{plan: plan, status: map[string]any{"scheduler": map[string]any{"lanes": []any{
 		map[string]any{"name": "orimovo/linux/l1", "jobs": []any{
-			map[string]any{"job_id": "42", "owner": "orimovo", "repo": "flowide", "state": "running"},
-			map[string]any{"job_id": "43", "owner": "orimovo", "repo": "flowide", "state": "held"},
+			map[string]any{"job_id": "1f916a44-aaaa", "owner": "orimovo", "repo": "flowide", "name": "check", "runner": "rw-l1-b1", "run_id": 7, "state": "running"},
+			map[string]any{"job_id": "2c0d-bbbb", "owner": "orimovo", "repo": "flowide", "name": "check", "runner": "rw-l2-c2", "run_id": 7, "state": "starting"},
+			map[string]any{"job_id": "3e1f-cccc", "owner": "orimovo", "repo": "flowide", "name": "web", "run_id": 7, "state": "held"},
 		}},
 	}}}}
 	var mu sync.Mutex
 	var asked []string
-	steps := func(_ context.Context, owner, repo string, id int64) ([]JobStep, error) {
+	steps := func(_ context.Context, owner, repo string, run int64) ([]RunJob, error) {
 		mu.Lock()
-		asked = append(asked, fmt.Sprintf("%s/%s#%d", owner, repo, id))
+		asked = append(asked, fmt.Sprintf("%s/%s#%d", owner, repo, run))
 		mu.Unlock()
-		return []JobStep{{Number: 1, Name: "Set up job", Status: "completed", Conclusion: "success"}, {Number: 2, Name: "Build", Status: "in_progress"}}, nil
+		return []RunJob{
+			{ID: 101, Name: "check", Runner: "rw-l1-b1", Steps: []JobStep{{Number: 1, Name: "Set up job", Status: "completed", Conclusion: "success"}, {Number: 2, Name: "Build", Status: "in_progress"}}},
+			{ID: 102, Name: "check", Runner: "", Steps: nil},
+		}, nil
 	}
 	fc, _, _ := setupWith(t, config.CloudSafe, h, steps)
 	fc.mu.Lock()
@@ -469,15 +475,15 @@ func TestReportNowSendsRunningJobsSteps(t *testing.T) {
 		if err := json.Unmarshal(rep.Status, &st); err != nil {
 			t.Fatal(err)
 		}
-		if len(st.JobSteps) != 1 || len(st.JobSteps["42"]) != 2 || st.JobSteps["42"][1].Status != "in_progress" {
+		if len(st.JobSteps) != 1 || len(st.JobSteps["1f916a44-aaaa"]) != 2 || st.JobSteps["1f916a44-aaaa"][1].Status != "in_progress" {
 			t.Fatalf("job_steps: %s", rep.Status)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("report now did not report")
 	}
 	mu.Lock()
-	if len(asked) != 1 || asked[0] != "orimovo/flowide#42" {
-		t.Fatalf("asked GitHub for %v; only the running job has steps", asked)
+	if len(asked) != 1 || asked[0] != "orimovo/flowide#7" {
+		t.Fatalf("asked GitHub for %v; one call covers the run", asked)
 	}
 	mu.Unlock()
 	fc.mu.Lock()
@@ -488,16 +494,39 @@ func TestReportNowSendsRunningJobsSteps(t *testing.T) {
 	}
 }
 
-func TestStepCacheKeepsStepsBrieflyAndForgetsFinishedJobs(t *testing.T) {
+func TestStepMatching(t *testing.T) {
+	jobs := []RunJob{{ID: 1, Name: "test", Runner: "r1"}, {ID: 2, Name: "test", Runner: "r2"}, {ID: 3, Name: "lint"}}
+	for _, c := range []struct {
+		j    runningJob
+		want int64
+	}{
+		{runningJob{Runner: "r2", Name: "test"}, 2},
+		{runningJob{Name: "lint", JobID: "uuid"}, 3},
+		{runningJob{Name: "test", JobID: "uuid"}, 0}, // a matrix: the name alone is not enough
+		{runningJob{Name: "other", JobID: "1"}, 1},   // GitHub's own id
+	} {
+		got := match(c.j, jobs)
+		if (got == nil && c.want != 0) || (got != nil && got.ID != c.want) {
+			t.Fatalf("match(%+v) = %+v, want %d", c.j, got, c.want)
+		}
+	}
+	if o, r := (runningJob{Owner: "x", Repo: "orimovo/flowide"}).ownerRepo(); o != "orimovo" || r != "flowide" {
+		t.Fatalf("owner/repo from a full name: %s %s", o, r)
+	}
+}
+
+func TestStepCacheKeepsStepsBrieflyAndForgetsFinishedRuns(t *testing.T) {
 	calls := 0
-	fetch := func(context.Context, string, string, int64) ([]JobStep, error) {
+	fetch := func(context.Context, string, string, int64) ([]RunJob, error) {
 		calls++
-		return []JobStep{{Number: 1, Name: "Build", Status: "in_progress"}}, nil
+		return []RunJob{{ID: 9, Name: "build", Runner: "r", Steps: []JobStep{{Number: 1, Name: "Build", Status: "in_progress"}}}}, nil
 	}
 	var c stepCache
 	now := time.Unix(1000, 0)
-	jobs := []runningJob{{JobID: "7", Owner: "o", Repo: "r", State: "running"}}
-	c.steps(context.Background(), fetch, jobs, now)
+	jobs := []runningJob{{JobID: "u1", Owner: "o", Repo: "r", Name: "build", Runner: "r", RunID: 5, State: "running"}}
+	if got := c.steps(context.Background(), fetch, jobs, now); len(got["u1"]) != 1 {
+		t.Fatalf("steps: %+v", got)
+	}
 	c.steps(context.Background(), fetch, jobs, now.Add(time.Second))
 	if calls != 1 {
 		t.Fatalf("fetched %d times within the TTL", calls)
@@ -507,8 +536,8 @@ func TestStepCacheKeepsStepsBrieflyAndForgetsFinishedJobs(t *testing.T) {
 		t.Fatalf("not fetched again after the TTL: %d", calls)
 	}
 	c.steps(context.Background(), fetch, nil, now)
-	if len(c.jobs) != 0 {
-		t.Fatal("a finished job's steps were kept")
+	if len(c.runs) != 0 {
+		t.Fatal("a finished run's jobs were kept")
 	}
 	if got := withSteps(json.RawMessage(`{"a":1}`), nil); string(got) != `{"a":1}` {
 		t.Fatalf("no steps changed the status: %s", got)
