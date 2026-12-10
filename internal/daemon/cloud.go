@@ -7,6 +7,7 @@ import (
 	"github.com/orimovo/runner-warden/internal/cloudlink"
 	"github.com/orimovo/runner-warden/internal/configsync"
 	"github.com/orimovo/runner-warden/internal/core"
+	gh "github.com/orimovo/runner-warden/internal/github"
 	"github.com/orimovo/runner-warden/internal/hookapi"
 )
 
@@ -60,7 +61,27 @@ func (c cloudHost) Update(ctx context.Context, version string) (any, error) {
 // newCloud builds the Cloud agent over the control handlers. It idles
 // until the instance is linked.
 func (d *Daemon) newCloud() *cloudlink.Agent {
-	return cloudlink.New(d.cfg.Instance, Version, cloudHost{d.controlHandlers()}, d.cfg.CloudActions, d.log.With("component", "cloud"))
+	a := cloudlink.New(d.cfg.Instance, Version, cloudHost{d.controlHandlers()}, d.cfg.CloudActions, d.log.With("component", "cloud"))
+	if s, ok := d.rest.(jobStepper); ok {
+		a.Steps = func(ctx context.Context, owner, repo string, jobID int64) ([]cloudlink.JobStep, error) {
+			got, err := s.JobSteps(ctx, owner, repo, jobID)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]cloudlink.JobStep, len(got))
+			for i, st := range got {
+				out[i] = cloudlink.JobStep{Number: st.Number, Name: st.Name, Status: st.Status, Conclusion: st.Conclusion,
+					StartedAt: st.StartedAt, CompletedAt: st.CompletedAt}
+			}
+			return out, nil
+		}
+	}
+	return a
+}
+
+// jobStepper reads a job's steps from GitHub, for the Cloud dashboard.
+type jobStepper interface {
+	JobSteps(ctx context.Context, owner, repo string, jobID int64) ([]gh.JobStep, error)
 }
 
 // cloudLink links, unlinks or describes the Cloud link for the CLI (the
