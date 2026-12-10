@@ -317,6 +317,10 @@ func (a *Agent) pollLoop(ctx context.Context, l *Link) error {
 			if err := a.call(ctx, l, http.MethodPost, PathResults, res, nil); err != nil {
 				return err
 			}
+			if c.Action == ActCleanup && !res.Refused {
+				// After the result, so the dashboard hears it is done first.
+				a.replan(ctx)
+			}
 		}
 	}
 }
