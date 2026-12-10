@@ -47,8 +47,13 @@ type Agent struct {
 	// Steps fetches a running job's steps from GitHub; nil sends none. It
 	// runs only while someone has the host open.
 	Steps StepsFunc
-	now   func() time.Time
-	steps stepCache
+	// JobLogs says whether the host may send a job's console output
+	// (cloud.job_logs); Console reads it. Output is sent only for the job
+	// the service asks for, which it does while someone has that job open.
+	JobLogs func() bool
+	Console ConsoleFunc
+	now     func() time.Time
+	steps   stepCache
 
 	wake chan struct{} // link changed
 	kc   chan struct{} // report now
@@ -60,6 +65,7 @@ type Agent struct {
 	planAt   time.Time
 	planSent time.Time
 	seen     map[string]time.Time // command ids run, until they expire
+	logJob   string               // the job whose output the service asked for
 }
 
 func (a *Agent) init() {
@@ -251,7 +257,11 @@ func (a *Agent) report(ctx context.Context, l *Link) (time.Duration, error) {
 	rep := Report{SentAt: a.now().UTC(), Version: a.Version, Actions: a.capability(), Status: raw}
 	a.mu.Lock()
 	stale := a.now().Sub(a.planAt) > planEvery
+	job := a.logJob
 	a.mu.Unlock()
+	if job != "" {
+		rep.JobLog = a.jobLog(ctx, raw, job)
+	}
 	if stale {
 		if plan, err := a.host().CleanupPlan(ctx); err == nil {
 			a.setPlan(plan)
@@ -271,10 +281,17 @@ func (a *Agent) report(ctx context.Context, l *Link) (time.Duration, error) {
 	}
 	a.mu.Lock()
 	a.planSent = planAt
+	a.logJob = resp.LogJob
 	a.mu.Unlock()
 	a.setState(func(s *Info) {
 		s.Connected, s.LastReport, s.LastError, s.Watching = true, a.now(), "", resp.Watching
 	})
+	if resp.LogJob != "" && a.jobLogsOn() {
+		return logInterval, nil // someone is reading the job's output
+	}
+	if resp.LogJob != "" && job != resp.LogJob {
+		return 0, nil // say "off" for the newly asked job now
+	}
 	iv := time.Duration(resp.IntervalSeconds) * time.Second
 	if iv == 0 {
 		iv = defaultInterval

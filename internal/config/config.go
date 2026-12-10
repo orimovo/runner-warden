@@ -140,6 +140,10 @@ type Cloud struct {
 	// Actions is "read-only" (reports only), "safe" (default: everything
 	// but actions that cannot be undone) or "all".
 	Actions string `toml:"actions,omitempty"`
+	// JobLogs lets the host send a running job's console output (the tail
+	// of its current steps, secrets masked by the runner) while someone has
+	// that job open in Cloud. Off by default.
+	JobLogs bool `toml:"job_logs,omitempty"`
 }
 
 // Values of cloud.actions.
@@ -156,6 +160,9 @@ func (c *Config) CloudActions() string {
 	}
 	return c.Cloud.Actions
 }
+
+// CloudJobLogs says whether Cloud may be sent job output (cloud.job_logs).
+func (c *Config) CloudJobLogs() bool { return c.Cloud.JobLogs }
 
 // GitHub holds credentials settings.
 type GitHub struct {

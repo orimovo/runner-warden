@@ -12,10 +12,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/console"
 	"github.com/orimovo/runner-warden/internal/core"
 )
 
@@ -88,6 +90,7 @@ type fakeCloud struct {
 	unlinked bool
 	ask      bool     // answer the next report=1 poll with "report now"
 	polls    []string // each poll's query
+	logJob   string   // the job whose output report answers ask for
 }
 
 func newCloud(t *testing.T) (*fakeCloud, *httptest.Server) {
@@ -127,7 +130,10 @@ func (fc *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 		var rep Report
 		_ = json.Unmarshal(body, &rep)
 		fc.reports <- rep
-		_ = json.NewEncoder(w).Encode(ReportResponse{IntervalSeconds: 10})
+		fc.mu.Lock()
+		job := fc.logJob
+		fc.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(ReportResponse{IntervalSeconds: 10, LogJob: job})
 	case PathCommands:
 		fc.mu.Lock()
 		fc.polls = append(fc.polls, r.URL.RawQuery)
@@ -201,7 +207,7 @@ func setup(t *testing.T, capability string) (*fakeCloud, *Agent, *fakeHost) {
 	return setupWith(t, capability, &fakeHost{plan: plan}, nil)
 }
 
-func setupWith(t *testing.T, capability string, h *fakeHost, steps StepsFunc) (*fakeCloud, *Agent, *fakeHost) {
+func setupWith(t *testing.T, capability string, h *fakeHost, steps StepsFunc, opts ...func(*Agent)) (*fakeCloud, *Agent, *fakeHost) {
 	dir := t.TempDir()
 	old := configPath
 	configPath = func(string) string { return filepath.Join(dir, "config.toml") }
@@ -209,6 +215,9 @@ func setupWith(t *testing.T, capability string, h *fakeHost, steps StepsFunc) (*
 	fc, srv := newCloud(t)
 	a := New("t", "v0.0.0-test", h, func() string { return capability }, nil)
 	a.Steps = steps
+	for _, o := range opts {
+		o(a)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = a.Loop(ctx); close(done) }()
@@ -547,6 +556,98 @@ func TestStepCacheKeepsStepsBrieflyAndForgetsFinishedRuns(t *testing.T) {
 	}
 	if got := withSteps(json.RawMessage(`{"a":1}`), nil); string(got) != `{"a":1}` {
 		t.Fatalf("no steps changed the status: %s", got)
+	}
+}
+
+func jobLogHost() *fakeHost {
+	return &fakeHost{plan: plan, status: map[string]any{"scheduler": map[string]any{"lanes": []any{
+		map[string]any{"name": "orimovo/linux/l1", "jobs": []any{
+			map[string]any{"job_id": "1f916a44-aaaa", "runner": "rw-l1-b1", "run_id": 7, "state": "running"},
+		}},
+	}}}}
+}
+
+// nextLog waits for a report that carries a job log.
+func (fc *fakeCloud) nextLog(t *testing.T) (*JobLog, time.Time) {
+	t.Helper()
+	deadline := time.After(8 * time.Second)
+	for {
+		select {
+		case rep := <-fc.reports:
+			if rep.JobLog != nil {
+				return rep.JobLog, time.Now()
+			}
+		case <-deadline:
+			t.Fatal("no report with a job log")
+			return nil, time.Time{}
+		}
+	}
+}
+
+func TestJobLogIsSentOnlyForTheAskedJobWhileOn(t *testing.T) {
+	var mu sync.Mutex
+	var read []string
+	fc, _, _ := setupWith(t, config.CloudSafe, jobLogHost(), nil, func(a *Agent) {
+		a.JobLogs = func() bool { return true }
+		a.Console = func(_ context.Context, runner string) ([]console.Section, error) {
+			mu.Lock()
+			read = append(read, runner)
+			mu.Unlock()
+			return []console.Section{{ID: "rec-1", Lines: []string{"##[group]Run make", "ok"}}}, nil
+		}
+	})
+	fc.mu.Lock()
+	fc.logJob = "1f916a44-aaaa"
+	fc.mu.Unlock()
+	fc.send(Command{ID: "c1", Action: ActDrain, Args: `{"on":false}`}) // any command reports at once
+	got, first := fc.nextLog(t)
+	if got.JobID != "1f916a44-aaaa" || got.Off || got.Error != "" || len(got.Sections) != 1 || got.Sections[0].Lines[1] != "ok" {
+		t.Fatalf("job log: %+v", got)
+	}
+	_, second := fc.nextLog(t)
+	if gap := second.Sub(first); gap > 6*time.Second {
+		t.Fatalf("reports %v apart while the job is open; want about %v", gap, logInterval)
+	}
+	fc.mu.Lock()
+	fc.logJob = "nope"
+	fc.mu.Unlock()
+	for {
+		got, _ = fc.nextLog(t)
+		if got.JobID == "nope" {
+			break
+		}
+	}
+	if got.Error != errJobGone || len(got.Sections) != 0 {
+		t.Fatalf("a job not on this host: %+v", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, r := range read {
+		if r != "rw-l1-b1" {
+			t.Fatalf("read the console of %q", r)
+		}
+	}
+}
+
+func TestJobLogOffSaysSoAndSendsNothing(t *testing.T) {
+	var called atomic.Bool
+	fc, _, _ := setupWith(t, config.CloudSafe, jobLogHost(), nil, func(a *Agent) {
+		a.JobLogs = func() bool { return false }
+		a.Console = func(context.Context, string) ([]console.Section, error) {
+			called.Store(true)
+			return []console.Section{{ID: "x", Lines: []string{"secret-ish"}}}, nil
+		}
+	})
+	fc.mu.Lock()
+	fc.logJob = "1f916a44-aaaa"
+	fc.mu.Unlock()
+	fc.send(Command{ID: "c1", Action: ActDrain, Args: `{"on":false}`})
+	got, _ := fc.nextLog(t)
+	if !got.Off || len(got.Sections) != 0 {
+		t.Fatalf("job_logs off sent %+v", got)
+	}
+	if called.Load() {
+		t.Fatal("read the console with job_logs off")
 	}
 }
 

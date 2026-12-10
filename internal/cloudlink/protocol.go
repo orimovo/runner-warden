@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/orimovo/runner-warden/internal/console"
 	"github.com/orimovo/runner-warden/internal/core"
 )
 
@@ -57,12 +58,29 @@ type Report struct {
 	// Cleanup is the latest dry-run plan, sent when it is new.
 	Cleanup   []core.CleanupHost `json:"cleanup,omitempty"`
 	CleanupAt time.Time          `json:"cleanup_at,omitzero"`
+	// JobLog is the tail of the job the service asked for (log_job), sent
+	// only while cloud.job_logs is on.
+	JobLog *JobLog `json:"job_log,omitempty"`
+}
+
+// JobLog is a job's console output as far as its host has it: one section
+// per step, oldest first, the runner's secret masking applied, capped at
+// console.MaxLines lines. Off says the host has cloud.job_logs off.
+type JobLog struct {
+	JobID    string            `json:"job_id"`
+	At       time.Time         `json:"at"`
+	Off      bool              `json:"off,omitempty"`
+	Error    string            `json:"error,omitempty"`
+	Sections []console.Section `json:"sections,omitempty"`
 }
 
 // ReportResponse tells the agent how often to report.
 type ReportResponse struct {
 	IntervalSeconds int  `json:"interval_seconds,omitempty"`
 	Watching        bool `json:"watching,omitempty"` // someone has the host open
+	// LogJob is the job id someone has open: send its console output in the
+	// next reports while it is set.
+	LogJob string `json:"log_job,omitempty"`
 }
 
 // Command is one signed request from the dashboard.

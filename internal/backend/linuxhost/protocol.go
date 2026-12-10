@@ -9,6 +9,7 @@ import (
 
 	"github.com/orimovo/runner-warden/internal/autocache"
 	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/console"
 	"github.com/orimovo/runner-warden/internal/core"
 )
 
@@ -22,8 +23,9 @@ const (
 	OpCleanup = "cleanup"
 	OpList    = "list"
 	OpAdopt   = "adopt"
-	OpCaches  = "caches" // measure the automatic caches, trim them to CacheMax
-	OpDiskGC  = "diskgc" // plan or run an image and build cache pass on the host's Docker
+	OpCaches  = "caches"  // measure the automatic caches, trim them to CacheMax
+	OpDiskGC  = "diskgc"  // plan or run an image and build cache pass on the host's Docker
+	OpConsole = "console" // the tail of a runner's job console pages (cloud.job_logs)
 )
 
 // DiskGC is an OpDiskGC request: a dry run plans; a run removes the picked
@@ -95,5 +97,6 @@ type Response struct {
 	Caches  []autocache.Usage `json:"caches,omitempty"` // kept, most recent first
 	Removed []autocache.Usage `json:"removed,omitempty"`
 	GC      *DiskGCResult     `json:"gc,omitempty"`
+	Console []console.File    `json:"console,omitempty"`
 	Error   string            `json:"error,omitempty"`
 }

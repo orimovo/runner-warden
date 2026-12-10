@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/orimovo/runner-warden/internal/console"
 	"github.com/orimovo/runner-warden/internal/core"
 	"github.com/orimovo/runner-warden/internal/naming"
 )
@@ -332,6 +333,18 @@ launchctl bootstrap ` + h.domain() + ` "$D/job.plist"`
 	return core.Handle{RunnerName: spec.Name, BackendID: spec.Name, StartedAt: h.cfg.Now()}, nil
 }
 
+// Console implements core.ConsoleReader: the pages' tails, read in the guest.
+func (h *Host) Console(ctx context.Context, hd core.Handle) ([]console.File, error) {
+	if !h.valid(hd.RunnerName) {
+		return nil, errBadRunner
+	}
+	out, err := h.guest(ctx, `D=`+h.dir(hd.RunnerName)+"\n"+console.ShScript(`"$D/_diag/pages"`))
+	if err != nil {
+		return nil, err
+	}
+	return console.Split([]byte(out)), nil
+}
+
 // Stats implements core.Backend: the runner's launchd state, and whole-guest
 // CPU and memory (the VM runs one job).
 func (h *Host) Stats(ctx context.Context, hd core.Handle) (core.Usage, error) {
@@ -432,3 +445,5 @@ func (h *Host) Adopt(_ context.Context, hd core.Handle) error {
 	}
 	return nil
 }
+
+var _ core.ConsoleReader = (*Host)(nil)

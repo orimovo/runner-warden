@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orimovo/runner-warden/internal/console"
 	"github.com/orimovo/runner-warden/internal/core"
 )
 
@@ -57,6 +58,12 @@ func (f *fakeBackend) List(context.Context) ([]core.Handle, error) {
 }
 func (f *fakeBackend) EnsureImage(context.Context, string) error { return errors.New("no such image") }
 func (f *fakeBackend) Adopt(context.Context, core.Handle) error  { return nil }
+func (f *fakeBackend) Console(_ context.Context, h core.Handle) ([]console.File, error) {
+	if h.BackendID != "c-r1" {
+		return nil, errors.New("no such runner")
+	}
+	return []console.File{{Name: "p_1.log", Size: 3, Data: []byte("hi\n")}}, nil
+}
 func (f *fakeBackend) Persistent(context.Context) ([]core.PersistentContainer, error) {
 	return nil, nil
 }
@@ -185,5 +192,23 @@ func TestHostSendsRegistryTokenOnStdin(t *testing.T) {
 	}
 	if strings.Contains(h.agentCmd(), "gho_link") {
 		t.Fatal("the token must never be on the command line")
+	}
+}
+
+func TestHostConsoleAsksTheAgent(t *testing.T) {
+	ssh := &fakeSSH{be: &fakeBackend{}}
+	h := newTestHost(t, ssh)
+	if err := h.Probe(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	files, err := h.Console(context.Background(), core.Handle{RunnerName: "r1", BackendID: "c-r1"})
+	if err != nil || len(files) != 1 || string(files[0].Data) != "hi\n" {
+		t.Fatalf("console: %v %+v", err, files)
+	}
+	if last := ssh.reqs[len(ssh.reqs)-1]; last.Op != OpConsole || last.Handle == nil || last.Handle.BackendID != "c-r1" {
+		t.Fatalf("request %+v", last)
+	}
+	if _, err := h.Console(context.Background(), core.Handle{RunnerName: "r2", BackendID: "c-r2"}); err == nil || !strings.Contains(err.Error(), "no such runner") {
+		t.Fatalf("an unknown runner: %v", err)
 	}
 }

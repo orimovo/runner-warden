@@ -13,6 +13,7 @@ import (
 	"github.com/docker/docker/api/types/container"
 
 	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/console"
 	"github.com/orimovo/runner-warden/internal/core"
 )
 
@@ -209,6 +210,20 @@ func (p *Pool) recFor(h core.Handle) (*runnerRec, bool) {
 	return nil, false
 }
 
+// Console implements core.ConsoleReader: the pages' tails, read in the guest.
+func (p *Pool) Console(ctx context.Context, h core.Handle) ([]console.File, error) {
+	rec, ok := p.recFor(h)
+	if !ok {
+		return nil, errors.New("no such runner here: " + h.RunnerName)
+	}
+	v := p.vms[rec.VM]
+	out, err := p.runScript(ctx, v, console.PSScript(psq(winJoin(p.paths(h.RunnerName).Diag(), "pages"))), "", statsTimeout)
+	if err != nil {
+		return nil, err
+	}
+	return console.Split([]byte(out)), nil
+}
+
 // Stats reports container CPU/IO since the runner started (the VM is the
 // resource boundary) and guest liveness. If the guest does not answer, Alive
 // falls back to the container state and LogBytes to the last known value.
@@ -339,3 +354,5 @@ func (p *Pool) Cleanup(ctx context.Context, runnerName string) error {
 func clampInt64(v uint64) int64 {
 	return int64(min(v, math.MaxInt64))
 }
+
+var _ core.ConsoleReader = (*Pool)(nil)

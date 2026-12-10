@@ -5,6 +5,8 @@ package core
 import (
 	"context"
 	"time"
+
+	"github.com/orimovo/runner-warden/internal/console"
 )
 
 // OS is a runner operating system; each OS has its own label and scale set.
@@ -147,6 +149,14 @@ type Backend interface {
 	Cleanup(ctx context.Context, runnerName string) error
 	// List returns runners this instance owns (by metadata, never by name).
 	List(ctx context.Context) ([]Handle, error)
+}
+
+// ConsoleReader is a backend that can read the console output of the job a
+// runner is running (its _diag/pages), for runner-warden Cloud's job view.
+// It is only asked while the host allows it (cloud.job_logs) and someone
+// has that job open.
+type ConsoleReader interface {
+	Console(ctx context.Context, h Handle) ([]console.File, error)
 }
 
 // ToolVersion is one installed version in a guest's shared tool cache.

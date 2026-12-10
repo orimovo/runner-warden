@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/console"
 	"github.com/orimovo/runner-warden/internal/core"
 	gh "github.com/orimovo/runner-warden/internal/github"
 	"github.com/orimovo/runner-warden/internal/hookapi"
@@ -413,5 +414,35 @@ func TestWarnStallOnlyPastStallAfterAndRateLimited(t *testing.T) {
 	d.warnStall(snap(stallAfter+time.Minute), now.Add(time.Minute))
 	if !d.stallAt.Equal(now) {
 		t.Fatal("warned again inside stallEvery")
+	}
+}
+
+type consoleBackend struct {
+	*fakeBackend
+	got core.Handle
+}
+
+func (c *consoleBackend) Console(_ context.Context, h core.Handle) ([]console.File, error) {
+	c.got = h
+	return []console.File{{Name: "11111111-1111-1111-1111-111111111111_22222222-2222-2222-2222-222222222222_1.log", Size: 40,
+		Data: []byte("2026-12-10T10:00:00.0000000Z ##[group]Run make")}}, nil
+}
+
+func TestJobConsoleReadsTheRunnersBackend(t *testing.T) {
+	cb := &consoleBackend{fakeBackend: &fakeBackend{alive: true}}
+	d := testDaemon(t, cb.fakeBackend, &fakeAPI{})
+	d.backends[core.Linux] = cb
+	d.mu.Lock()
+	d.runners["r1"] = &runnerRec{name: "r1", lane: scheduler.LaneKey{OS: core.Linux}, handle: core.Handle{RunnerName: "r1", BackendID: "c1"}}
+	d.mu.Unlock()
+	secs, err := d.jobConsole(context.Background(), "r1")
+	if err != nil || len(secs) != 1 || secs[0].ID != "22222222-2222-2222-2222-222222222222" || secs[0].Lines[0] != "##[group]Run make" {
+		t.Fatalf("%v %+v", err, secs)
+	}
+	if cb.got.BackendID != "c1" {
+		t.Fatalf("asked for %+v", cb.got)
+	}
+	if _, err := d.jobConsole(context.Background(), "gone"); err == nil {
+		t.Fatal("a runner that is not here")
 	}
 }

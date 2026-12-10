@@ -88,7 +88,7 @@ after a `cleanup.plan` command or once a `cleanup` command's result is sent
 Answer:
 
 ```json
-{"interval_seconds": 60, "watching": false}
+{"interval_seconds": 60, "watching": false, "log_job": "123456"}
 ```
 
 The agent reports again after `interval_seconds` (10 to 300; the service
@@ -107,8 +107,35 @@ a name only one job in the run has:
   {"number":2,"name":"Build","status":"in_progress","started_at":"…"}]}
 ```
 
+### Job output
+
+`log_job` is set while someone has that job (by the status's `job_id`) open
+in the dashboard. Each later report then carries `job_log`, and the agent
+reports every 3 seconds instead of `interval_seconds`, until an answer
+leaves `log_job` out:
+
+```json
+"job_log": {"job_id":"123456","at":"…",
+  "sections": [{"id":"<timeline record id>","started_at":"…",
+    "lines":["##[group]Run make test","ok  ./...", "…"],"truncated":true}]}
+```
+
+Sections are the steps whose console pages are still on the runner
+(`_diag/pages`; the runner uploads and deletes a page when it is full or
+its step ends), oldest first, with the newest 300 lines in all, 500
+characters a line, timestamps and colour codes removed. `started_at` is
+the section's first line's time: the service matches it to a step from
+`job_steps` by when the step ran. The runner has already replaced the
+secrets it knows with `***`.
+
+If the host has `cloud.job_logs` off (the default), `job_log` is
+`{"job_id":"…","at":"…","off":true}` and no output is sent. If the job is
+not running there or its output cannot be read, `error` says why. The
+service keeps the output in memory only, never in its database.
+
 **Never sent:** the GitHub token and `github-link.json`, registry
-credentials, SSH keys, secrets in the config, job logs, job environment.
+credentials, SSH keys, secrets in the config, job environment. Job output
+only as above: with `cloud.job_logs` on, for the one job someone has open.
 
 ## Commands
 
