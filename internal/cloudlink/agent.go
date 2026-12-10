@@ -44,7 +44,11 @@ type Agent struct {
 	Capability func() string
 	Log        *slog.Logger
 	HTTP       *http.Client
-	now        func() time.Time
+	// Steps fetches a running job's steps from GitHub; nil sends none. It
+	// runs only while someone has the host open.
+	Steps StepsFunc
+	now   func() time.Time
+	steps stepCache
 
 	wake chan struct{} // link changed
 	kc   chan struct{} // report now
@@ -238,6 +242,12 @@ func (a *Agent) report(ctx context.Context, l *Link) (time.Duration, error) {
 	if err != nil {
 		return 0, err
 	}
+	a.mu.Lock()
+	watched := a.state.Watching
+	a.mu.Unlock()
+	if watched && a.Steps != nil {
+		raw = withSteps(raw, a.steps.steps(ctx, a.Steps, jobsWithSteps(raw), a.now()))
+	}
 	rep := Report{SentAt: a.now().UTC(), Version: a.Version, Actions: a.capability(), Status: raw}
 	a.mu.Lock()
 	stale := a.now().Sub(a.planAt) > planEvery
@@ -273,10 +283,24 @@ func (a *Agent) report(ctx context.Context, l *Link) (time.Duration, error) {
 }
 
 func (a *Agent) pollLoop(ctx context.Context, l *Link) error {
+	asked := false
 	for {
 		var resp CommandsResponse
-		if err := a.call(ctx, l, http.MethodGet, PathCommands+"?wait="+strconv.Itoa(int(pollWait.Seconds())), nil, &resp); err != nil {
+		q := "?wait=" + strconv.Itoa(int(pollWait.Seconds()))
+		if !asked {
+			q += "&report=1" // we act on "report now"
+		}
+		// Right after a "report now" the next poll leaves it out, so the
+		// service holds it while that report is on its way.
+		asked = false
+		if err := a.call(ctx, l, http.MethodGet, PathCommands+q, nil, &resp); err != nil {
 			return err
+		}
+		if resp.Report {
+			asked = true
+			// Someone opened a page: report now, steps and all.
+			a.setState(func(s *Info) { s.Watching = true })
+			a.kick()
 		}
 		for _, c := range resp.Commands {
 			// Progress is best effort: an older service has no such path,
