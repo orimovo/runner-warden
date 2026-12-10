@@ -24,6 +24,7 @@ type fakeHost struct {
 	drained *bool
 	cleaned [][]string
 	plan    []core.CleanupHost
+	slow    time.Duration // how long a cleanup step takes after logging
 	status  map[string]any
 }
 
@@ -36,11 +37,17 @@ func (f *fakeHost) Status(context.Context) (any, error) {
 func (f *fakeHost) CleanupPlan(context.Context) ([]core.CleanupHost, error) {
 	return f.plan, nil
 }
-func (f *fakeHost) Cleanup(_ context.Context, items, _ []string) ([]core.CleanupHost, error) {
+func (f *fakeHost) Cleanup(ctx context.Context, items, _ []string) ([]core.CleanupHost, error) {
 	f.mu.Lock()
 	f.cleaned = append(f.cleaned, items)
 	f.mu.Unlock()
 	if len(items) == 1 && items[0] == "home-ci/images" {
+		core.CmdLog(ctx, "docker image rm ghcr.io/orimovo/ci:old")
+		core.CmdLog(ctx, "docker image rm node:20")
+		f.mu.Lock()
+		slow := f.slow
+		f.mu.Unlock()
+		time.Sleep(slow)
 		return []core.CleanupHost{{Host: "home-ci", Freed: 7e9, Done: []string{"images"}}}, nil
 	}
 	return []core.CleanupHost{{Host: "home-ci", Done: []string{strings.TrimPrefix(items[0], "home-ci/")}}}, nil
@@ -245,6 +252,9 @@ func TestLinkReportsAndRunsSignedCommands(t *testing.T) {
 }
 
 func TestCleanupRunsItemByItemAndSendsProgress(t *testing.T) {
+	old := progressEvery
+	progressEvery = time.Hour // only the per-step sends
+	t.Cleanup(func() { progressEvery = old })
 	fc, _, h := setup(t, config.CloudSafe)
 	// Listed out of the plan's order: they run in the plan's order.
 	fc.send(Command{ID: "p1", Action: ActCleanup, Args: `{"items":["home-ci/volumes","home-ci/images"]}`})
@@ -267,6 +277,9 @@ func TestCleanupRunsItemByItemAndSendsProgress(t *testing.T) {
 	}
 	if g := got[2]; g.Done != 2 || g.Current != "" || len(g.Steps) != 2 || g.Steps[1].Item != "home-ci/volumes" {
 		t.Errorf("last: %+v", g)
+	}
+	if l := got[2].Steps[0].Lines; len(l) != 2 || l[0] != "docker image rm ghcr.io/orimovo/ci:old" {
+		t.Errorf("the images step's commands: %q", l)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -402,6 +415,30 @@ func TestSigningVectors(t *testing.T) {
 	c.Sign(k)
 	if c.Signature != "76fd80e0a4a42f685a2cde52704d4d47547f18897dee7e830e3106dc1523cbbe" {
 		t.Errorf("command signature %s", c.Signature)
+	}
+}
+
+func TestCleanupStreamsCommandLinesWhileAStepRuns(t *testing.T) {
+	old := progressEvery
+	progressEvery = 20 * time.Millisecond
+	t.Cleanup(func() { progressEvery = old })
+	fc, _, h := setup(t, config.CloudSafe)
+	h.mu.Lock()
+	h.slow = 200 * time.Millisecond
+	h.mu.Unlock()
+	fc.send(Command{ID: "s1", Action: ActCleanup, Args: `{"items":["home-ci/images"]}`})
+	if r := fc.result(t); !r.OK {
+		t.Fatalf("cleanup: %+v", r)
+	}
+	mid := false
+	for len(fc.progress) > 0 {
+		p := <-fc.progress
+		if p.Done == 0 && len(p.Lines) == 2 {
+			mid = true
+		}
+	}
+	if !mid {
+		t.Fatal("no progress carried the running step's commands before it finished")
 	}
 }
 

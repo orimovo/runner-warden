@@ -39,7 +39,22 @@ func (h *Host) CleanupRun(ctx context.Context, ids []string, unusedFor time.Dura
 		return ch
 	}
 	before, _ := h.call(ctx, Request{Op: OpDiskGC, GC: &DiskGC{DryRun: true, UnusedFor: unusedFor}})
+	what := ""
+	if req.Images {
+		what += " images"
+	}
+	if req.BuildCache {
+		what += " build-cache"
+	}
+	core.CmdLog(ctx, "ssh %s runner-warden agent diskgc%s", h.cfg.Name, what)
 	resp, err := h.call(ctx, Request{Op: OpDiskGC, GC: req})
+	if resp.GC != nil {
+		// The host's own commands, as it ran them (its output lines are
+		// already indented).
+		for _, l := range resp.GC.Log {
+			core.CmdLog(ctx, "%s", l)
+		}
+	}
 	if err != nil || resp.GC == nil {
 		ch.Error = errText(err, "the agent did not answer")
 		return ch

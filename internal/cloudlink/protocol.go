@@ -108,6 +108,7 @@ type Progress struct {
 	Freed      int64          `json:"freed"`             // measured so far
 	Current    string         `json:"current,omitempty"` // the step running now ("host/id")
 	Label      string         `json:"label,omitempty"`
+	Lines      []string       `json:"lines,omitempty"` // the current step's commands so far
 	Steps      []ProgressStep `json:"steps,omitempty"` // finished steps, in order
 }
 
@@ -118,6 +119,7 @@ type ProgressStep struct {
 	Freed int64    `json:"freed,omitempty"`
 	Kept  []string `json:"kept,omitempty"`
 	Error string   `json:"error,omitempty"`
+	Lines []string `json:"lines,omitempty"` // the commands it ran
 }
 
 // Result is a command's outcome.

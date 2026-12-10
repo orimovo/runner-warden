@@ -2,6 +2,7 @@ package imagegc
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,6 +10,8 @@ import (
 	"github.com/docker/docker/api/types/build"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/image"
+
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 // sizedDocker also answers DiskUsage for the build cache.
@@ -64,5 +67,20 @@ func TestRunWithPicksParts(t *testing.T) {
 	}
 	if len(d.removed) != 1 || d.cachePrune != 1 {
 		t.Fatalf("images only: removed %v, prunes %d", d.removed, d.cachePrune)
+	}
+}
+
+func TestRunReportsItsCommands(t *testing.T) {
+	old := now.Add(-48 * time.Hour)
+	d := &fakeDocker{imgs: []image.Summary{{ID: "sha-old", RepoTags: []string{"old:1"}, Size: 100}}, tagTime: map[string]time.Time{"sha-old": old}}
+	c := newGC(t, d, []PullGate{&fakeGate{}}, nil)
+	var lines []string
+	ctx := core.WithCmdLog(context.Background(), func(l string) { lines = append(lines, l) })
+	if _, err := c.RunWith(ctx, RunOptions{Images: true, BuildCache: true}); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(lines, "\n")
+	if !strings.Contains(got, "docker image rm old:1") || !strings.Contains(got, "docker builder prune --force --filter until=") {
+		t.Fatalf("command log:\n%s", got)
 	}
 }

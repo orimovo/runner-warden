@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"sort"
 	"time"
 
@@ -19,6 +20,8 @@ import (
 	"github.com/docker/docker/api/types/system"
 	"github.com/docker/docker/api/types/volume"
 	"github.com/docker/docker/client"
+
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 // PullGate is implemented by every proxy (and by an aggregate of them).
@@ -215,10 +218,12 @@ func (c *Collector) RunWith(ctx context.Context, o RunOptions) (Result, error) {
 		}
 		removed := false
 		for _, ref := range cand.refs {
+			core.CmdLog(ctx, "docker image rm %s", ref)
 			_, err := c.cfg.Docker.ImageRemove(ctx, ref, image.RemoveOptions{Force: false, PruneChildren: true})
 			if err != nil {
 				// In use, or a race with a new container: leave it.
 				c.log.Info("image gc kept image", "image", ref, "error", err.Error())
+				core.CmdLog(ctx, "  kept: %s", err.Error())
 				continue
 			}
 			removed = true
@@ -231,11 +236,14 @@ func (c *Collector) RunWith(ctx context.Context, o RunOptions) (Result, error) {
 
 	if o.BuildCache && !res.AbortedPulls && c.cfg.UnusedFor > 0 && c.inFlight() == 0 {
 		f := filters.NewArgs(filters.Arg("until", c.cfg.UnusedFor.String()))
+		core.CmdLog(ctx, "docker builder prune --force --filter until=%s", c.cfg.UnusedFor)
 		rep, err := c.cfg.Docker.BuildCachePrune(ctx, build.CachePruneOptions{Filters: f})
 		if err != nil {
 			c.log.Warn("image gc build cache prune failed", "error", err.Error())
+			core.CmdLog(ctx, "  failed: %s", err.Error())
 		} else if rep != nil {
 			res.CacheDeleted, res.CacheBytes = len(rep.CachesDeleted), rep.SpaceReclaimed
+			core.CmdLog(ctx, "  %d cache records, %s reclaimed", len(rep.CachesDeleted), core.SizeText(int64(min(rep.SpaceReclaimed, math.MaxInt64)))) //nolint:gosec // clamped to MaxInt64 first
 		}
 	}
 	return res, nil

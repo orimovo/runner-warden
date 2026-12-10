@@ -43,6 +43,9 @@ type DiskGCResult struct {
 	Free            int64  `json:"free"`              // the Docker disk, -1 unknown
 	Size            int64  `json:"size"`
 	Note            string `json:"note,omitempty"`
+	// Log is a run's commands as it ran them (docker image rm …), for the
+	// person following it; older agents send none.
+	Log []string `json:"log,omitempty"`
 }
 
 // AgentConfig is the part of the daemon's Linux configuration a remote host

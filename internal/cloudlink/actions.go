@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/orimovo/runner-warden/internal/config"
 	"github.com/orimovo/runner-warden/internal/core"
@@ -224,9 +226,16 @@ func itemsTier(plan []core.CleanupHost, items, del []string) (string, error) {
 	return tier, nil
 }
 
+// stepLines caps how many command lines one step keeps.
+const stepLines = 300
+
+// progressEvery is how often new command lines are sent while a step runs.
+var progressEvery = time.Second
+
 // cleanupSteps runs picked items one at a time, in the plan's order, and
-// sends progress before each and at the end. A failed item doesn't stop
-// the rest; the first error is returned with every host's outcome.
+// sends progress before each, at the end, and every progressEvery while
+// a step logs commands. A failed item doesn't stop the rest; the first
+// error is returned with every host's outcome.
 func (a *Agent) cleanupSteps(ctx context.Context, id string, plan []core.CleanupHost, items, del []string, progress func(Progress)) ([]core.CleanupHost, error) {
 	type step struct {
 		key, label string
@@ -241,18 +250,64 @@ func (a *Agent) cleanupSteps(ctx context.Context, id string, plan []core.Cleanup
 			}
 		}
 	}
+	var mu sync.Mutex // guards p and dirty
 	p := Progress{CommandID: id, Total: len(steps)}
 	for _, s := range steps {
 		p.TotalBytes += max(s.bytes, 0)
 	}
+	dirty, more := false, 0
+	var sendMu sync.Mutex // one send at a time, in order
+	send := func() {
+		sendMu.Lock()
+		defer sendMu.Unlock()
+		mu.Lock()
+		snap := p
+		snap.Lines = slices.Clone(p.Lines)
+		snap.Steps = slices.Clone(p.Steps)
+		dirty = false
+		mu.Unlock()
+		progress(snap)
+	}
+	ctx = core.WithCmdLog(ctx, func(l string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(p.Lines) < stepLines {
+			p.Lines = append(p.Lines, l)
+		} else {
+			more++
+		}
+		dirty = true
+	})
+	stop := make(chan struct{})
+	flushed := make(chan struct{})
+	go func() {
+		defer close(flushed)
+		t := time.NewTicker(progressEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				mu.Lock()
+				d := dirty
+				mu.Unlock()
+				if d {
+					send()
+				}
+			}
+		}
+	}()
 	var out []core.CleanupHost
 	var first error
 	for _, s := range steps {
 		if ctx.Err() != nil {
 			break
 		}
-		p.Current, p.Label = s.key, s.label
-		progress(p)
+		mu.Lock()
+		p.Current, p.Label, p.Lines, more = s.key, s.label, nil, 0
+		mu.Unlock()
+		send()
 		hosts, err := a.host().Cleanup(ctx, []string{s.key}, del)
 		st := ProgressStep{Item: s.key, Label: s.label}
 		for _, h := range hosts {
@@ -269,13 +324,24 @@ func (a *Agent) cleanupSteps(ctx context.Context, id string, plan []core.Cleanup
 				first = err
 			}
 		}
+		mu.Lock()
+		st.Lines = p.Lines
+		if more > 0 {
+			st.Lines = append(st.Lines, fmt.Sprintf("… and %d more", more))
+		}
+		p.Lines = nil
 		p.Done++
 		p.Bytes += max(s.bytes, 0)
 		p.Freed += st.Freed
 		p.Steps = append(p.Steps, st)
+		mu.Unlock()
 	}
+	close(stop)
+	<-flushed
+	mu.Lock()
 	p.Current, p.Label = "", ""
-	progress(p)
+	mu.Unlock()
+	send()
 	if first == nil && ctx.Err() != nil {
 		first = ctx.Err()
 	}
