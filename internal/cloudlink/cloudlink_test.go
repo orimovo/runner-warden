@@ -3,10 +3,12 @@ package cloudlink
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,9 +25,15 @@ type fakeHost struct {
 	cleaned [][]string
 	plan    []core.CleanupHost
 	slow    time.Duration // how long a cleanup step takes after logging
+	status  map[string]any
 }
 
-func (f *fakeHost) Status(context.Context) (any, error) { return map[string]any{"instance": "t"}, nil }
+func (f *fakeHost) Status(context.Context) (any, error) {
+	if f.status != nil {
+		return f.status, nil
+	}
+	return map[string]any{"instance": "t"}, nil
+}
 func (f *fakeHost) CleanupPlan(context.Context) ([]core.CleanupHost, error) {
 	return f.plan, nil
 }
@@ -72,6 +80,8 @@ type fakeCloud struct {
 	progress chan Progress
 	revoked  bool
 	unlinked bool
+	ask      bool     // answer the next report=1 poll with "report now"
+	polls    []string // each poll's query
 }
 
 func newCloud(t *testing.T) (*fakeCloud, *httptest.Server) {
@@ -113,6 +123,17 @@ func (fc *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 		fc.reports <- rep
 		_ = json.NewEncoder(w).Encode(ReportResponse{IntervalSeconds: 10})
 	case PathCommands:
+		fc.mu.Lock()
+		fc.polls = append(fc.polls, r.URL.RawQuery)
+		ask := fc.ask && r.URL.Query().Get("report") == "1"
+		if ask {
+			fc.ask = false
+		}
+		fc.mu.Unlock()
+		if ask {
+			_ = json.NewEncoder(w).Encode(CommandsResponse{Report: true})
+			return
+		}
 		deadline := time.Now().Add(2 * time.Second)
 		for time.Now().Before(deadline) {
 			fc.mu.Lock()
@@ -171,13 +192,17 @@ func (fc *fakeCloud) result(t *testing.T) Result {
 }
 
 func setup(t *testing.T, capability string) (*fakeCloud, *Agent, *fakeHost) {
+	return setupWith(t, capability, &fakeHost{plan: plan}, nil)
+}
+
+func setupWith(t *testing.T, capability string, h *fakeHost, steps StepsFunc) (*fakeCloud, *Agent, *fakeHost) {
 	dir := t.TempDir()
 	old := configPath
 	configPath = func(string) string { return filepath.Join(dir, "config.toml") }
 	t.Cleanup(func() { configPath = old })
 	fc, srv := newCloud(t)
-	h := &fakeHost{plan: plan}
 	a := New("t", "v0.0.0-test", h, func() string { return capability }, nil)
+	a.Steps = steps
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = a.Loop(ctx); close(done) }()
@@ -190,7 +215,7 @@ func setup(t *testing.T, capability string) (*fakeCloud, *Agent, *fakeHost) {
 	}
 	select {
 	case rep := <-fc.reports:
-		if rep.Actions != capability || len(rep.Cleanup) != 1 || !strings.Contains(string(rep.Status), "instance") {
+		if rep.Actions != capability || len(rep.Cleanup) != 1 || len(rep.Status) < 3 {
 			t.Fatalf("first report: %+v", rep)
 		}
 	case <-time.After(5 * time.Second):
@@ -414,5 +439,78 @@ func TestCleanupStreamsCommandLinesWhileAStepRuns(t *testing.T) {
 	}
 	if !mid {
 		t.Fatal("no progress carried the running step's commands before it finished")
+	}
+}
+
+func TestReportNowSendsRunningJobsSteps(t *testing.T) {
+	h := &fakeHost{plan: plan, status: map[string]any{"scheduler": map[string]any{"lanes": []any{
+		map[string]any{"name": "orimovo/linux/l1", "jobs": []any{
+			map[string]any{"job_id": "42", "owner": "orimovo", "repo": "flowide", "state": "running"},
+			map[string]any{"job_id": "43", "owner": "orimovo", "repo": "flowide", "state": "held"},
+		}},
+	}}}}
+	var mu sync.Mutex
+	var asked []string
+	steps := func(_ context.Context, owner, repo string, id int64) ([]JobStep, error) {
+		mu.Lock()
+		asked = append(asked, fmt.Sprintf("%s/%s#%d", owner, repo, id))
+		mu.Unlock()
+		return []JobStep{{Number: 1, Name: "Set up job", Status: "completed", Conclusion: "success"}, {Number: 2, Name: "Build", Status: "in_progress"}}, nil
+	}
+	fc, _, _ := setupWith(t, config.CloudSafe, h, steps)
+	fc.mu.Lock()
+	fc.ask = true
+	fc.mu.Unlock()
+	select {
+	case rep := <-fc.reports:
+		var st struct {
+			JobSteps map[string][]JobStep `json:"job_steps"`
+		}
+		if err := json.Unmarshal(rep.Status, &st); err != nil {
+			t.Fatal(err)
+		}
+		if len(st.JobSteps) != 1 || len(st.JobSteps["42"]) != 2 || st.JobSteps["42"][1].Status != "in_progress" {
+			t.Fatalf("job_steps: %s", rep.Status)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("report now did not report")
+	}
+	mu.Lock()
+	if len(asked) != 1 || asked[0] != "orimovo/flowide#42" {
+		t.Fatalf("asked GitHub for %v; only the running job has steps", asked)
+	}
+	mu.Unlock()
+	fc.mu.Lock()
+	defer fc.mu.Unlock()
+	i := slices.Index(fc.polls, "wait=25&report=1")
+	if i < 0 || len(fc.polls) < 2 || strings.Contains(fc.polls[len(fc.polls)-1], "report=1") {
+		t.Fatalf("polls %v: the poll after a report-now leaves report=1 out", fc.polls)
+	}
+}
+
+func TestStepCacheKeepsStepsBrieflyAndForgetsFinishedJobs(t *testing.T) {
+	calls := 0
+	fetch := func(context.Context, string, string, int64) ([]JobStep, error) {
+		calls++
+		return []JobStep{{Number: 1, Name: "Build", Status: "in_progress"}}, nil
+	}
+	var c stepCache
+	now := time.Unix(1000, 0)
+	jobs := []runningJob{{JobID: "7", Owner: "o", Repo: "r", State: "running"}}
+	c.steps(context.Background(), fetch, jobs, now)
+	c.steps(context.Background(), fetch, jobs, now.Add(time.Second))
+	if calls != 1 {
+		t.Fatalf("fetched %d times within the TTL", calls)
+	}
+	c.steps(context.Background(), fetch, jobs, now.Add(stepsTTL))
+	if calls != 2 {
+		t.Fatalf("not fetched again after the TTL: %d", calls)
+	}
+	c.steps(context.Background(), fetch, nil, now)
+	if len(c.jobs) != 0 {
+		t.Fatal("a finished job's steps were kept")
+	}
+	if got := withSteps(json.RawMessage(`{"a":1}`), nil); string(got) != `{"a":1}` {
+		t.Fatalf("no steps changed the status: %s", got)
 	}
 }

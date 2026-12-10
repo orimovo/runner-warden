@@ -91,22 +91,37 @@ Answer:
 ```
 
 The agent reports again after `interval_seconds` (10 to 300; the service
-asks for 15 while someone has the host open, 60 otherwise), and at once
+asks for 10 while someone has the host open, 60 otherwise), and at once
 after any command.
+
+While someone has the host open (`watching`), `status` also carries
+`job_steps`: each running job's steps from GitHub, keyed by job id, fetched
+at most every 8 seconds per job:
+
+```json
+"job_steps": {"123456": [{"number":1,"name":"Set up job","status":"completed",
+  "conclusion":"success","started_at":"…","completed_at":"…"},
+  {"number":2,"name":"Build","status":"in_progress","started_at":"…"}]}
+```
 
 **Never sent:** the GitHub token and `github-link.json`, registry
 credentials, SSH keys, secrets in the config, job logs, job environment.
 
 ## Commands
 
-`GET /agent/v1/commands?wait=25` is a long poll: the service holds it up to
-`wait` seconds and answers
+`GET /agent/v1/commands?wait=25&report=1` is a long poll: the service holds
+it up to `wait` seconds and answers
 
 ```json
 {"commands":[{"id":"cmd_…","host_id":"h_…","action":"cleanup",
   "args":"{\"items\":[\"home-ci/images\"]}","actor":"kyle@…",
   "issued_at":1796853600,"expires_at":1796853720,"signature":"<hex>"}]}
 ```
+
+With `report=1` the agent says it acts on `{"commands":[],"report":true}`:
+someone has just opened a page and the last report is old, so the agent
+reports at once. Its next poll leaves `report=1` out, so the service holds
+it while that report is on its way. The query string is not signed.
 
 `args` is a JSON object written as text, so the bytes signed are the bytes
 sent. Each command is signed with the host's key, hex HMAC-SHA256 over:

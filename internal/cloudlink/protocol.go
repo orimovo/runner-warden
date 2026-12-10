@@ -80,6 +80,20 @@ type Command struct {
 // CommandsResponse is a long poll's answer.
 type CommandsResponse struct {
 	Commands []Command `json:"commands"`
+	// Report asks for a report now: someone opened a page and the last
+	// report is old. Sent only to agents that poll with report=1.
+	Report bool `json:"report,omitempty"`
+}
+
+// JobStep is one step of a running job, from GitHub, added to a watched
+// report's status under job_steps, keyed by job id.
+type JobStep struct {
+	Number      int64     `json:"number"`
+	Name        string    `json:"name"`
+	Status      string    `json:"status"`               // queued, in_progress, completed
+	Conclusion  string    `json:"conclusion,omitempty"` // once completed
+	StartedAt   time.Time `json:"started_at,omitzero"`
+	CompletedAt time.Time `json:"completed_at,omitzero"`
 }
 
 // Progress is a running command's state so far, sent before each step and

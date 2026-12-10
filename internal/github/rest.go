@@ -199,6 +199,30 @@ func (r *REST) GetRun(ctx context.Context, owner, repo string, runID int64) (Run
 	return out, nil
 }
 
+// JobStep is one step of a workflow job, as GitHub shows it.
+type JobStep struct {
+	Number      int64
+	Name        string
+	Status      string // queued, in_progress, completed
+	Conclusion  string // success, failure, skipped, cancelled… once completed
+	StartedAt   time.Time
+	CompletedAt time.Time
+}
+
+// JobSteps fetches a workflow job's steps.
+func (r *REST) JobSteps(ctx context.Context, owner, repo string, jobID int64) ([]JobStep, error) {
+	j, resp, err := r.c.Actions.GetWorkflowJobByID(ctx, owner, repo, jobID)
+	if err != nil {
+		return nil, wrap("get job", resp, err)
+	}
+	out := make([]JobStep, 0, len(j.Steps))
+	for _, s := range j.Steps {
+		out = append(out, JobStep{Number: s.GetNumber(), Name: s.GetName(), Status: s.GetStatus(),
+			Conclusion: s.GetConclusion(), StartedAt: s.GetStartedAt().Time, CompletedAt: s.GetCompletedAt().Time})
+	}
+	return out, nil
+}
+
 // CancelRun asks GitHub to cancel a run.
 func (r *REST) CancelRun(ctx context.Context, owner, repo string, runID int64) error {
 	resp, err := r.c.Actions.CancelWorkflowRunByID(ctx, owner, repo, runID)
