@@ -4,41 +4,63 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
 
 const (
-	stepsTTL     = 8 * time.Second // a running job's steps are fetched at most this often
-	stepsMaxJobs = 12              // GitHub calls per report, at most
+	stepsTTL     = 8 * time.Second // a run's jobs are fetched at most this often
+	stepsMaxRuns = 12              // GitHub calls per report, at most
 )
 
-// StepsFunc fetches a GitHub job's steps.
-type StepsFunc func(ctx context.Context, owner, repo string, jobID int64) ([]JobStep, error)
+// RunJob is one job of a workflow run as GitHub lists it, with its steps.
+type RunJob struct {
+	ID     int64
+	Name   string
+	Runner string
+	Steps  []JobStep
+}
 
-// stepCache keeps each running job's steps for stepsTTL, so a watched host
-// costs GitHub one call per running job every few seconds, and none when
-// nobody is looking.
+// StepsFunc lists a workflow run's jobs with their steps. One call covers
+// every job of the run, so a busy run costs no more than a single job.
+type StepsFunc func(ctx context.Context, owner, repo string, runID int64) ([]RunJob, error)
+
+// stepCache keeps each run's jobs for stepsTTL, so a watched host costs
+// GitHub one call per active run every few seconds, and none when nobody is
+// looking.
 type stepCache struct {
 	mu   sync.Mutex
-	jobs map[string]stepEntry
+	runs map[string]stepEntry
 }
 
 type stepEntry struct {
-	at    time.Time
-	steps []JobStep
+	at   time.Time
+	jobs []RunJob
 }
 
-// runningJob is the part of a status job the steps need.
+// runningJob is the part of a status job the steps need. JobID is
+// runner-warden's own id (a UUID from the scale set), not GitHub's, so a
+// job is found in its run by runner name, then by name.
 type runningJob struct {
-	JobID string `json:"job_id"`
-	Owner string `json:"owner"`
-	Repo  string `json:"repo"`
-	State string `json:"state"`
+	JobID  string `json:"job_id"`
+	Owner  string `json:"owner"`
+	Repo   string `json:"repo"`
+	Name   string `json:"name"`
+	Runner string `json:"runner"`
+	RunID  int64  `json:"run_id"`
+	State  string `json:"state"`
 }
 
-// jobsWithSteps lists the jobs in a status report that run on a runner: the
-// ones GitHub has steps for.
+func (j runningJob) ownerRepo() (string, string) {
+	if o, r, ok := strings.Cut(j.Repo, "/"); ok {
+		return o, r
+	}
+	return j.Owner, j.Repo
+}
+
+// jobsWithSteps lists the jobs in a status report that have a runner: the
+// ones GitHub may have steps for.
 func jobsWithSteps(raw json.RawMessage) []runningJob {
 	var st struct {
 		Scheduler struct {
@@ -53,10 +75,12 @@ func jobsWithSteps(raw json.RawMessage) []runningJob {
 	var out []runningJob
 	for _, l := range st.Scheduler.Lanes {
 		for _, j := range l.Jobs {
-			if j.State != "running" && j.State != "started" {
+			switch j.State {
+			case "starting", "started", "parked", "running":
+			default:
 				continue
 			}
-			if _, err := strconv.ParseInt(j.JobID, 10, 64); err != nil || j.Owner == "" || j.Repo == "" {
+			if o, r := j.ownerRepo(); j.RunID == 0 || o == "" || r == "" || j.JobID == "" {
 				continue
 			}
 			out = append(out, j)
@@ -65,38 +89,76 @@ func jobsWithSteps(raw json.RawMessage) []runningJob {
 	return out
 }
 
-// steps returns each running job's steps, from the cache or GitHub. A job
-// GitHub can't answer for is left out: the dashboard shows it without steps.
+// match finds a status job among its run's jobs: by the runner that took
+// it, then by a name only one job has, then by GitHub's numeric id.
+func match(j runningJob, jobs []RunJob) *RunJob {
+	if j.Runner != "" {
+		for i := range jobs {
+			if jobs[i].Runner == j.Runner {
+				return &jobs[i]
+			}
+		}
+	}
+	var named *RunJob
+	for i := range jobs {
+		if jobs[i].Name == j.Name {
+			if named != nil {
+				named = nil // a matrix: the name alone can't tell them apart
+				break
+			}
+			named = &jobs[i]
+		}
+	}
+	if named != nil {
+		return named
+	}
+	if id, err := strconv.ParseInt(j.JobID, 10, 64); err == nil {
+		for i := range jobs {
+			if jobs[i].ID == id {
+				return &jobs[i]
+			}
+		}
+	}
+	return nil
+}
+
+// steps returns each running job's steps, keyed by runner-warden's job id,
+// from the cache or GitHub. A job GitHub can't answer for is left out: the
+// dashboard shows it without steps.
 func (c *stepCache) steps(ctx context.Context, fetch StepsFunc, jobs []runningJob, now time.Time) map[string][]JobStep {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.jobs == nil {
-		c.jobs = map[string]stepEntry{}
+	if c.runs == nil {
+		c.runs = map[string]stepEntry{}
 	}
 	out := map[string][]JobStep{}
 	live := map[string]bool{}
 	calls := 0
 	for _, j := range jobs {
-		live[j.JobID] = true
-		e, ok := c.jobs[j.JobID]
-		if (!ok || now.Sub(e.at) >= stepsTTL) && calls < stepsMaxJobs {
+		owner, repo := j.ownerRepo()
+		key := owner + "/" + repo + "#" + strconv.FormatInt(j.RunID, 10)
+		live[key] = true
+		e, ok := c.runs[key]
+		if (!ok || now.Sub(e.at) >= stepsTTL) && calls < stepsMaxRuns {
 			calls++
-			id, _ := strconv.ParseInt(j.JobID, 10, 64)
 			fctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			got, err := fetch(fctx, j.Owner, j.Repo, id)
+			got, err := fetch(fctx, owner, repo, j.RunID)
 			cancel()
 			if err == nil {
-				e, ok = stepEntry{at: now, steps: got}, true
-				c.jobs[j.JobID] = e
+				e, ok = stepEntry{at: now, jobs: got}, true
+				c.runs[key] = e
 			}
 		}
-		if ok && len(e.steps) > 0 {
-			out[j.JobID] = e.steps
+		if !ok {
+			continue
+		}
+		if m := match(j, e.jobs); m != nil && len(m.Steps) > 0 {
+			out[j.JobID] = m.Steps
 		}
 	}
-	for id := range c.jobs {
-		if !live[id] {
-			delete(c.jobs, id)
+	for k := range c.runs {
+		if !live[k] {
+			delete(c.runs, k)
 		}
 	}
 	return out

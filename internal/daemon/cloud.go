@@ -62,16 +62,20 @@ func (c cloudHost) Update(ctx context.Context, version string) (any, error) {
 // until the instance is linked.
 func (d *Daemon) newCloud() *cloudlink.Agent {
 	a := cloudlink.New(d.cfg.Instance, Version, cloudHost{d.controlHandlers()}, d.cfg.CloudActions, d.log.With("component", "cloud"))
-	if s, ok := d.rest.(jobStepper); ok {
-		a.Steps = func(ctx context.Context, owner, repo string, jobID int64) ([]cloudlink.JobStep, error) {
-			got, err := s.JobSteps(ctx, owner, repo, jobID)
+	if s, ok := d.rest.(runJobLister); ok {
+		a.Steps = func(ctx context.Context, owner, repo string, runID int64) ([]cloudlink.RunJob, error) {
+			got, err := s.RunJobs(ctx, owner, repo, runID)
 			if err != nil {
 				return nil, err
 			}
-			out := make([]cloudlink.JobStep, len(got))
-			for i, st := range got {
-				out[i] = cloudlink.JobStep{Number: st.Number, Name: st.Name, Status: st.Status, Conclusion: st.Conclusion,
-					StartedAt: st.StartedAt, CompletedAt: st.CompletedAt}
+			out := make([]cloudlink.RunJob, len(got))
+			for i, j := range got {
+				rj := cloudlink.RunJob{ID: j.ID, Name: j.Name, Runner: j.Runner}
+				for _, st := range j.Steps {
+					rj.Steps = append(rj.Steps, cloudlink.JobStep{Number: st.Number, Name: st.Name, Status: st.Status,
+						Conclusion: st.Conclusion, StartedAt: st.StartedAt, CompletedAt: st.CompletedAt})
+				}
+				out[i] = rj
 			}
 			return out, nil
 		}
@@ -79,9 +83,10 @@ func (d *Daemon) newCloud() *cloudlink.Agent {
 	return a
 }
 
-// jobStepper reads a job's steps from GitHub, for the Cloud dashboard.
-type jobStepper interface {
-	JobSteps(ctx context.Context, owner, repo string, jobID int64) ([]gh.JobStep, error)
+// runJobLister lists a run's jobs and their steps from GitHub, for the
+// Cloud dashboard.
+type runJobLister interface {
+	RunJobs(ctx context.Context, owner, repo string, runID int64) ([]gh.RunJob, error)
 }
 
 // cloudLink links, unlinks or describes the Cloud link for the CLI (the

@@ -95,8 +95,10 @@ asks for 10 while someone has the host open, 60 otherwise), and at once
 after any command.
 
 While someone has the host open (`watching`), `status` also carries
-`job_steps`: each running job's steps from GitHub, keyed by job id, fetched
-at most every 8 seconds per job:
+`job_steps`: each running job's steps from GitHub, keyed by the status's
+`job_id` (runner-warden's own id, not GitHub's). The agent lists each active
+run's jobs at most every 8 seconds and finds the job by its runner, then by
+a name only one job in the run has:
 
 ```json
 "job_steps": {"123456": [{"number":1,"name":"Set up job","status":"completed",
