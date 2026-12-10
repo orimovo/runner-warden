@@ -93,7 +93,7 @@ func ReadDir(dir string) ([]File, error) {
 }
 
 func tailFile(path string, n int64) ([]byte, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // a page in the runner dir this host made
 	if err != nil {
 		return nil, err
 	}

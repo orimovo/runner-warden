@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +16,7 @@ const (
 	step2 = "4b3c2d1e-bbbb-4c3a-9b1e-2a6f0c7d9e03"
 )
 
-func page(id string, n int) string { return tl + "_" + id + "_" + string(rune('0'+n)) + ".log" }
+func page(id string, n int) string { return tl + "_" + id + "_" + strconv.Itoa(n) + ".log" }
 
 func TestSectionsGroupsByStepInStartOrder(t *testing.T) {
 	files := []File{
@@ -72,7 +73,7 @@ func TestReadDirAndShScriptAgree(t *testing.T) {
 	}
 	write := func(name, body string, at time.Time) {
 		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Chtimes(p, at, at); err != nil {

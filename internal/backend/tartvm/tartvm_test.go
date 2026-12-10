@@ -179,11 +179,11 @@ func (g shGuest) Command(ctx context.Context, cmd, stdin string) (string, string
 func TestConsoleReadsPagesInTheGuest(t *testing.T) {
 	home := t.TempDir()
 	pages := filepath.Join(home, "rw", "main", "runners", runner, "_diag", "pages")
-	if err := os.MkdirAll(pages, 0o755); err != nil {
+	if err := os.MkdirAll(pages, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	name := "11111111-1111-1111-1111-111111111111_22222222-2222-2222-2222-222222222222_1.log"
-	if err := os.WriteFile(filepath.Join(pages, name), []byte("2026-12-10T10:00:00.0000000Z ##[group]Run make\n2026-12-10T10:00:01.0000000Z ok\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(pages, name), []byte("2026-12-10T10:00:00.0000000Z ##[group]Run make\n2026-12-10T10:00:01.0000000Z ok\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	h := New(Config{Name: "mac", VM: "vm1", Tart: "tart", GuestUID: 501, Instance: "main",
