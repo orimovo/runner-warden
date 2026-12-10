@@ -91,6 +91,7 @@ type fakeCloud struct {
 	ask      bool     // answer the next report=1 poll with "report now"
 	polls    []string // each poll's query
 	logJob   string   // the job whose output report answers ask for
+	enrols   []EnrolRequest
 }
 
 func newCloud(t *testing.T) (*fakeCloud, *httptest.Server) {
@@ -105,6 +106,9 @@ func (fc *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == PathEnrol {
 		var er EnrolRequest
 		_ = json.Unmarshal(body, &er)
+		fc.mu.Lock()
+		fc.enrols = append(fc.enrols, er)
+		fc.mu.Unlock()
 		if er.Code != "ABCD2345" {
 			http.Error(w, "no", http.StatusNotFound)
 			return
@@ -671,5 +675,26 @@ func TestCleanupReportsAFreshPlanAfterwards(t *testing.T) {
 		case <-deadline:
 			t.Fatal("no fresh plan reported after the cleanup")
 		}
+	}
+}
+
+// Linking again sends the old link, so the service keeps the host's record.
+func TestLinkAgainSendsThePreviousLink(t *testing.T) {
+	fc, a, _ := setup(t, config.CloudSafe)
+	first, err := Load("t")
+	if err != nil || first == nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Link(context.Background(), first.Server, "abcd-2345", "home-ci"); err != nil {
+		t.Fatal(err)
+	}
+	fc.mu.Lock()
+	defer fc.mu.Unlock()
+	got := fc.enrols[len(fc.enrols)-1]
+	if got.Previous == nil || got.Previous.HostID != first.HostID || got.Previous.Token != first.Token {
+		t.Fatalf("re-link sent %+v", got.Previous)
+	}
+	if fc.enrols[len(fc.enrols)-2].Previous != nil {
+		t.Fatal("the first link sent a previous link")
 	}
 }

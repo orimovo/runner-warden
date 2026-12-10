@@ -73,6 +73,23 @@ func New(o Options) *Syncer {
 	return s
 }
 
+// Started marks the version the service started with as good, on disk and
+// in this syncer. The syncer read its status before the start was proven:
+// keeping that copy would leave it "restarting" for good, and its next
+// check would write the pending commit back and skip GitHub.
+func (s *Syncer) Started() {
+	Started(s.o.Instance, s.o.Log)
+	st, err := LoadStatus(s.o.Instance)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	if s.st.Result != ResultOff {
+		s.st = st
+	}
+	s.mu.Unlock()
+}
+
 // Status is the last check's outcome.
 func (s *Syncer) Status() Status {
 	s.mu.Lock()

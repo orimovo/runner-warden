@@ -441,8 +441,11 @@ func (a *Agent) Link(ctx context.Context, server, code, name string) (Info, erro
 	if name == "" {
 		name = a.Instance
 	}
-	body, _ := json.Marshal(EnrolRequest{Code: code, Name: name, Hostname: hostname,
-		Version: a.Version, OS: runtime.GOOS, Arch: runtime.GOARCH})
+	er0 := EnrolRequest{Code: code, Name: name, Hostname: hostname, Version: a.Version, OS: runtime.GOOS, Arch: runtime.GOARCH}
+	if old, err := Load(a.Instance); err == nil && old != nil && strings.TrimRight(old.Server, "/") == server && old.HostID != "" && old.Token != "" {
+		er0.Previous = &PreviousLink{HostID: old.HostID, Token: old.Token}
+	}
+	body, _ := json.Marshal(er0)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server+PathEnrol, bytes.NewReader(body))
 	if err != nil {
 		return Info{}, err

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -53,13 +54,26 @@ else its own token (github.token_file).`,
 				if err == nil {
 					fmt.Fprintf(out, "  Config: %s\n\n", cur.Summary())
 				}
-				i, err := clikit.Select(ui, "Where should this host's config come from?", sourceChoices)
+				syncs := syncChoices(cur)
+				links := slices.Clone(sourceChoices)
+				if cur.Linked() {
+					links[0].Label, links[0].Hint = "Link another file", "pick a different repo or file in GitHub"
+				}
+				i, err := clikit.Select(ui, "What do you want to do with this host's config?", append(syncs, links...))
 				if errors.Is(err, clikit.ErrCancelled) {
 					return exitCode(130)
 				}
 				if err != nil {
 					return err
 				}
+				if i < len(syncs) {
+					st, err := cl.ConfigSync(ctx, configsync.SyncRequest{Retry: syncs[i].Label == retryLabel})
+					if err != nil {
+						return fmt.Errorf("daemon not reachable: %w", err)
+					}
+					return printSyncStatus(out, st)
+				}
+				i -= len(syncs)
 				if i == 1 {
 					if err := linkConfig(ctx, out, cl, configsync.LinkRequest{Off: true}, yes); err != nil {
 						return err
@@ -92,6 +106,21 @@ else its own token (github.token_file).`,
 	f.BoolVar(&req.Off, "off", false, "unlink: manage config.toml on this host again")
 	f.BoolVarP(&yes, "yes", "y", false, "link without asking, even when the file differs from the live config")
 	return c
+}
+
+const retryLabel = "Try the refused commit again"
+
+// syncChoices are what a linked config offers before the link itself: check
+// GitHub now, and try a refused commit again.
+func syncChoices(st configsync.Status) []clikit.Item {
+	if !st.Linked() {
+		return nil
+	}
+	out := []clikit.Item{{Label: "Sync now", Hint: "check " + st.Repo + "/" + st.Path + " and apply a new version", Command: "runner-warden config sync"}}
+	if st.Rejected != "" {
+		out = append(out, clikit.Item{Label: retryLabel, Hint: configsync.Short(st.Rejected) + " was " + st.Result, Command: "runner-warden config sync --retry"})
+	}
+	return out
 }
 
 // configSyncCmd checks the linked file now.

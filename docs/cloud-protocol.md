@@ -30,9 +30,22 @@ Version 1.
     "key":"<host key: 64 hex characters>"}
    ```
    `404`/`410`/`401`/`403`: the code is unknown, used or expired.
+
+   A host that is already linked to the same service and links again (a new
+   code from *Add host*) also sends its old link, so the service keeps the
+   host's record, with its id, history and charts, instead of adding a
+   second one:
+   ```json
+   {"code":"…", …, "previous":{"host_id":"h_…","token":"<the old host token>"}}
+   ```
+   The service reuses the record when the code's workspace is the record's
+   and the token matches it (a removed record is brought back), gives it a
+   new token, and answers with the same `host_id`. Otherwise it ignores
+   `previous` and adds a host. The old token stops working either way.
 3. The daemon stores the link in `/etc/runner-warden/<instance>/cloud-link.json`
    (mode 0600). The token and the key never leave the host except as the
-   bearer header and signatures.
+   bearer header and signatures, and the old token in a re-link's
+   `previous`.
 
 The service keeps only a hash of the token. It does not store the key: it
 derives it from a secret of its own and the host id (HMAC-SHA256 of the host

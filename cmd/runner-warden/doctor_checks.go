@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/orimovo/runner-warden/internal/backend/winvm"
 	"github.com/orimovo/runner-warden/internal/clikit"
+	"github.com/orimovo/runner-warden/internal/cloudlink"
 	"github.com/orimovo/runner-warden/internal/config"
 	"github.com/orimovo/runner-warden/internal/configsync"
 	"github.com/orimovo/runner-warden/internal/core"
@@ -95,6 +97,7 @@ func runDoctor(ctx context.Context, o doctorOpts) *doctorReport {
 		d.access()
 		d.budgets()
 		d.configSync()
+		d.cloud()
 		d.github()
 		d.linkedHosts()
 	}
@@ -426,6 +429,50 @@ func existingDir(dir string) string {
 		dir = parentDir(dir)
 	}
 	return "/"
+}
+
+// ---- cloud ----
+
+// cloud reports the link to runner-warden Cloud, from the running service
+// when it answered (it knows whether it is connected) or the link file.
+func (d *doc) cloud() {
+	const sec = "Cloud"
+	var in cloudlink.Info
+	switch {
+	case d.rep != nil && d.rep.CloudLink != nil:
+		in = *d.rep.CloudLink
+	default:
+		l, err := cloudlink.Load(d.inst)
+		if errors.Is(err, fs.ErrPermission) {
+			d.skip("cloud link")
+			return
+		}
+		if err != nil {
+			d.add(sec, "Link", lvWarn, "can't read the link: "+err.Error(), d.cloudFix("Link again", "link"))
+			return
+		}
+		in = l.Info()
+	}
+	switch {
+	case !in.Linked:
+		d.add(sec, "Link", lvInfo, "not linked (Cloud in the menu, or runner-warden cloud link)", nil)
+	case in.Revoked != "":
+		d.add(sec, "Link", lvFail, cloudLine(in), d.cloudFix("Link again (the dashboard keeps this host's history)", "link"))
+	case d.rep == nil:
+		d.add(sec, "Link", lvInfo, "linked to "+cmp.Or(in.WorkspaceName, in.Workspace)+" as "+in.HostName+"; the service isn't answering, so whether it is connected is unknown", nil)
+	case in.Connected:
+		d.add(sec, "Link", lvOK, cloudLine(in), nil)
+	default:
+		d.add(sec, "Link", lvWarn, cloudLine(in), d.cloudFix("Look at the link, link again or unlink", ""))
+	}
+}
+
+func (d *doc) cloudFix(text, sub string) *doctorFix {
+	args := []string{"cloud"}
+	if sub != "" {
+		args = append(args, sub)
+	}
+	return &doctorFix{Text: text, Command: "runner-warden " + strings.Join(args, " "), argv: d.self(args...)}
 }
 
 // ---- config sync ----

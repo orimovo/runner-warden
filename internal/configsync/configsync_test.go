@@ -387,3 +387,28 @@ func TestDiff(t *testing.T) {
 		t.Fatalf("got %q want %q", d, want)
 	}
 }
+
+// After the restart a new syncer is made before the start is proven: once
+// the service is up, the syncer must say applied and check GitHub again,
+// not stay "restarting" for good.
+func TestSyncerStartedClearsItsPendingCommit(t *testing.T) {
+	e := setup(t)
+	e.link(t)
+	e.gh.set("aaaaaaaa7", "ci/config.toml", cfgText(e.tok, "20GiB"))
+	if st := e.s.Check(context.Background()); st.Result != ResultRestarting {
+		t.Fatalf("apply %+v", st)
+	}
+	Starting(inst, slog.New(slog.DiscardHandler))
+	e.newSyncer(t) // the restarted service's syncer
+	e.s.Started()
+	if st := e.s.Status(); st.Pending != "" || st.Result != ResultApplied || st.Commit != "aaaaaaaa7" {
+		t.Fatalf("after start: %+v", st)
+	}
+	e.gh.set("bbbbbbbb8", "ci/config.toml", cfgText(e.tok, "19GiB"))
+	if st := e.s.Check(context.Background()); st.Result != ResultRestarting || st.Pending != "bbbbbbbb8" {
+		t.Fatalf("the next commit was not applied: %+v", st)
+	}
+	if st, _ := LoadStatus(inst); st.Pending != "bbbbbbbb8" {
+		t.Fatalf("saved %+v", st)
+	}
+}
