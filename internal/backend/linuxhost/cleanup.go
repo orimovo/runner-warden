@@ -49,8 +49,10 @@ func (h *Host) CleanupRun(ctx context.Context, ids []string, unusedFor time.Dura
 	core.CmdLog(ctx, "ssh %s runner-warden agent diskgc%s", h.cfg.Name, what)
 	resp, err := h.call(ctx, Request{Op: OpDiskGC, GC: req})
 	if resp.GC != nil {
+		// The host's own commands, as it ran them (its output lines are
+		// already indented).
 		for _, l := range resp.GC.Log {
-			core.CmdLog(ctx, "  %s", l)
+			core.CmdLog(ctx, "%s", l)
 		}
 	}
 	if err != nil || resp.GC == nil {
