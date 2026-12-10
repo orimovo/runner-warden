@@ -12,6 +12,7 @@ import (
 	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/api/types/volume"
 
+	"github.com/orimovo/runner-warden/internal/core"
 	"github.com/orimovo/runner-warden/internal/naming"
 )
 
@@ -61,9 +62,11 @@ func (c *Collector) pruneVolumes(ctx context.Context, res *Result) error {
 			res.Volumes = append(res.Volumes, v.name)
 			continue
 		}
+		core.CmdLog(ctx, "docker volume rm %s", v.name)
 		if err := c.cfg.Docker.VolumeRemove(ctx, v.name, false); err != nil {
 			// In use after all (a container took it since the listing): leave it.
 			c.log.Info("volume gc kept volume", "volume", v.name, "error", err.Error())
+			core.CmdLog(ctx, "  kept: %s", err.Error())
 			res.VolumesFailed++
 			continue
 		}

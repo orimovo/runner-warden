@@ -181,6 +181,11 @@ and sends `POST /agent/v1/progress` before each item and once at the end:
  "steps":[{"item":"home-ci/images","label":"unused Docker images","freed":7400000000}]}
 ```
 
+`lines` are the commands the current item has run so far (`docker image
+rm …`, `docker builder prune …`, `tart exec … rm -rf …`, `tart delete …`);
+each finished step keeps its own `lines`, at most 300. While an item runs,
+new lines are sent about once a second.
+
 `bytes` and `total_bytes` are the plan's sizes (an item that can't be sized
 counts 0); `freed` is measured. Each send carries everything so far, so a
 lost one costs nothing. Sends are best effort: an error doesn't stop the

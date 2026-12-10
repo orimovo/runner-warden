@@ -119,6 +119,7 @@ func (h *Host) deleteUnused(ctx context.Context, name string) error {
 	if !unused {
 		return fmt.Errorf("no longer listed as unused (running, configured here, or gone)")
 	}
+	core.CmdLog(ctx, "tart delete %s", name)
 	_, errs, code, err := h.cfg.Cmd.Command(ctx, h.cfg.Tart+" delete '"+name+"'", "")
 	if err != nil || code != 0 {
 		return fmt.Errorf("tart delete: %s", strings.TrimSpace(fmt.Sprint(err, " ", tail(errs))))

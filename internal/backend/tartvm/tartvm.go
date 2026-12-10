@@ -125,6 +125,12 @@ const pruneBelowKB = 20 << 20
 
 // pruneScript clears rebuildable caches in the guest when it is short of disk.
 // The tool cache stays: it holds the SDKs setup-* actions would download again.
+// guestCachePaths are the folders pruneScript empties, under the guest
+// user's home, for the command log.
+var guestCachePaths = []string{"Library/Developer/Xcode/DerivedData", "Library/Developer/Xcode/Archives",
+	"Library/Developer/CoreSimulator/Caches", "Library/Caches/Homebrew", "Library/Caches/org.swift.swiftpm",
+	"Library/Caches/CocoaPods"}
+
 const pruneScript = `avail=$(df -k /System/Volumes/Data 2>/dev/null | awk 'NR==2{print $4}')
 if [ -n "$avail" ] && [ "$avail" -lt ` + "PRUNE_KB" + ` ]; then
   H=$(eval echo ~)

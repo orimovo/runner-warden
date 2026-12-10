@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	dockerclient "github.com/docker/docker/client"
 	"github.com/spf13/cobra"
@@ -19,6 +20,7 @@ import (
 	"github.com/orimovo/runner-warden/internal/backend/docker"
 	"github.com/orimovo/runner-warden/internal/backend/linuxhost"
 	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/core"
 	"github.com/orimovo/runner-warden/internal/daemon"
 	"github.com/orimovo/runner-warden/internal/imagegc"
 	"github.com/orimovo/runner-warden/internal/naming"
@@ -184,6 +186,14 @@ func agentDiskGC(ctx context.Context, req linuxhost.Request) linuxhost.Response 
 		}
 		out.Images, out.ImageBytes, out.BuildCacheBytes = p.Images, p.ImageBytes, p.BuildCacheBytes
 	} else {
+		var mu sync.Mutex
+		ctx := core.WithCmdLog(ctx, func(l string) {
+			mu.Lock()
+			defer mu.Unlock()
+			if len(out.Log) < 500 {
+				out.Log = append(out.Log, l)
+			}
+		})
 		r, err := gc.RunWith(ctx, imagegc.RunOptions{Images: g.Images, BuildCache: g.BuildCache})
 		if err != nil {
 			resp.Error = err.Error()

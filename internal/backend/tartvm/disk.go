@@ -332,6 +332,7 @@ func (h *Host) trimToolsDry(ctx context.Context, force, dry bool) ([]core.ToolVe
 		var sb strings.Builder
 		sb.WriteString("T=" + h.tools() + "\nU=" + h.usedDir() + "\n")
 		for _, v := range victims {
+			core.CmdLog(ctx, "tart exec %s rm -rf _tool/%s  (%s, unused longest)", h.cfg.VM, v.Name, core.SizeText(v.Bytes))
 			fmt.Fprintf(&sb, "rm -rf \"$T/%s\" \"$U/%s\" && echo \"gone %s\"\nrmdir \"$T/%s\" \"$U/%s\" 2>/dev/null\n",
 				v.Name, v.Name, v.Name, path.Dir(v.Name), path.Dir(v.Name))
 		}
@@ -644,7 +645,20 @@ func (h *Host) CleanupNow(ctx context.Context, dry bool, wait time.Duration) cor
 	r.Before = h.Disk()
 	r.Abandoned = h.reconcileDirs(ctx, dry)
 	if !dry {
+		for _, d := range r.Abandoned {
+			core.CmdLog(ctx, "tart exec %s rm -rf runners/%s  (abandoned runner dir)", h.cfg.VM, d)
+		}
+		for _, p := range guestCachePaths {
+			core.CmdLog(ctx, "tart exec %s rm -rf ~/%s/*", h.cfg.VM, p)
+		}
+		core.CmdLog(ctx, "tart exec %s xcrun simctl delete unavailable", h.cfg.VM)
 		out, err := h.guest(ctx, strings.Replace(pruneScript, "PRUNE_KB", strconv.Itoa(forcePruneKB), 1))
+		if s := strings.TrimSpace(out); s != "" {
+			core.CmdLog(ctx, "  %s", s)
+		}
+		if err != nil {
+			core.CmdLog(ctx, "  failed: %s", err.Error())
+		}
 		if err != nil {
 			r.Error = "clearing guest caches: " + err.Error()
 		} else {
