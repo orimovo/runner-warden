@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/orimovo/runner-warden/internal/config"
@@ -73,7 +74,7 @@ type cleanupArgs struct {
 }
 
 // run checks a verified command against the cap and runs it.
-func (a *Agent) run(ctx context.Context, c Command) (any, error) {
+func (a *Agent) run(ctx context.Context, c Command, progress func(Progress)) (any, error) {
 	capability := a.capability()
 	need := func(tier string) error {
 		if !allowed(capability, tier) {
@@ -124,7 +125,7 @@ func (a *Agent) run(ctx context.Context, c Command) (any, error) {
 		if err := need(tier); err != nil {
 			return nil, err
 		}
-		return a.host().Cleanup(ctx, in.Items, in.Delete)
+		return a.cleanupSteps(ctx, c.ID, plan, in.Items, in.Delete, progress)
 	case ActMacCleanup:
 		var in struct {
 			Host string `json:"host,omitempty"`
@@ -221,4 +222,84 @@ func itemsTier(plan []core.CleanupHost, items, del []string) (string, error) {
 		}
 	}
 	return tier, nil
+}
+
+// cleanupSteps runs picked items one at a time, in the plan's order, and
+// sends progress before each and at the end. A failed item doesn't stop
+// the rest; the first error is returned with every host's outcome.
+func (a *Agent) cleanupSteps(ctx context.Context, id string, plan []core.CleanupHost, items, del []string, progress func(Progress)) ([]core.CleanupHost, error) {
+	type step struct {
+		key, label string
+		bytes      int64
+	}
+	var steps []step
+	for _, h := range plan {
+		for _, it := range h.Items {
+			key := h.Host + "/" + it.ID
+			if slices.Contains(items, key) {
+				steps = append(steps, step{key, it.Label, it.Bytes})
+			}
+		}
+	}
+	p := Progress{CommandID: id, Total: len(steps)}
+	for _, s := range steps {
+		p.TotalBytes += max(s.bytes, 0)
+	}
+	var out []core.CleanupHost
+	var first error
+	for _, s := range steps {
+		if ctx.Err() != nil {
+			break
+		}
+		p.Current, p.Label = s.key, s.label
+		progress(p)
+		hosts, err := a.host().Cleanup(ctx, []string{s.key}, del)
+		st := ProgressStep{Item: s.key, Label: s.label}
+		for _, h := range hosts {
+			st.Freed += h.Freed
+			st.Kept = append(st.Kept, h.Kept...)
+			if h.Error != "" {
+				st.Error = h.Error
+			}
+			out = mergeHost(out, h)
+		}
+		if err != nil {
+			st.Error = err.Error()
+			if first == nil {
+				first = err
+			}
+		}
+		p.Done++
+		p.Bytes += max(s.bytes, 0)
+		p.Freed += st.Freed
+		p.Steps = append(p.Steps, st)
+	}
+	p.Current, p.Label = "", ""
+	progress(p)
+	if first == nil && ctx.Err() != nil {
+		first = ctx.Err()
+	}
+	return out, first
+}
+
+// mergeHost folds one step's outcome into the outcome so far.
+func mergeHost(out []core.CleanupHost, h core.CleanupHost) []core.CleanupHost {
+	for i := range out {
+		o := &out[i]
+		if o.Host != h.Host {
+			continue
+		}
+		o.Freed += h.Freed
+		o.Done = append(o.Done, h.Done...)
+		o.Kept = append(o.Kept, h.Kept...)
+		o.Free, o.Size = h.Free, h.Size
+		if h.Note != "" {
+			o.Note = h.Note
+		}
+		if h.Error != "" {
+			o.Error = strings.TrimPrefix(o.Error+"; "+h.Error, "; ")
+		}
+		return out
+	}
+	return append(out, h)
 }
