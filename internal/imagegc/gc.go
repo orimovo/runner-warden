@@ -235,9 +235,12 @@ func (c *Collector) RunWith(ctx context.Context, o RunOptions) (Result, error) {
 	}
 
 	if o.BuildCache && !res.AbortedPulls && c.cfg.UnusedFor > 0 && c.inFlight() == 0 {
+		// All: every unused record older than the cutoff, as Plan counts
+		// them. Without it Docker removes only dangling records, which is
+		// often none of them, so a pass freed far less than its plan said.
 		f := filters.NewArgs(filters.Arg("until", c.cfg.UnusedFor.String()))
-		core.CmdLog(ctx, "docker builder prune --force --filter until=%s", c.cfg.UnusedFor)
-		rep, err := c.cfg.Docker.BuildCachePrune(ctx, build.CachePruneOptions{Filters: f})
+		core.CmdLog(ctx, "docker builder prune --all --force --filter until=%s", c.cfg.UnusedFor)
+		rep, err := c.cfg.Docker.BuildCachePrune(ctx, build.CachePruneOptions{All: true, Filters: f})
 		if err != nil {
 			c.log.Warn("image gc build cache prune failed", "error", err.Error())
 			core.CmdLog(ctx, "  failed: %s", err.Error())

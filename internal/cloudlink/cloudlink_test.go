@@ -24,7 +24,8 @@ type fakeHost struct {
 	drained *bool
 	cleaned [][]string
 	plan    []core.CleanupHost
-	slow    time.Duration // how long a cleanup step takes after logging
+	after   []core.CleanupHost // the plan once a cleanup has run, if set
+	slow    time.Duration      // how long a cleanup step takes after logging
 	status  map[string]any
 }
 
@@ -35,11 +36,16 @@ func (f *fakeHost) Status(context.Context) (any, error) {
 	return map[string]any{"instance": "t"}, nil
 }
 func (f *fakeHost) CleanupPlan(context.Context) ([]core.CleanupHost, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return f.plan, nil
 }
 func (f *fakeHost) Cleanup(ctx context.Context, items, _ []string) ([]core.CleanupHost, error) {
 	f.mu.Lock()
 	f.cleaned = append(f.cleaned, items)
+	if f.after != nil {
+		f.plan = f.after
+	}
 	f.mu.Unlock()
 	if len(items) == 1 && items[0] == "home-ci/images" {
 		core.CmdLog(ctx, "docker image rm ghcr.io/orimovo/ci:old")
@@ -541,5 +547,28 @@ func TestStepCacheKeepsStepsBrieflyAndForgetsFinishedRuns(t *testing.T) {
 	}
 	if got := withSteps(json.RawMessage(`{"a":1}`), nil); string(got) != `{"a":1}` {
 		t.Fatalf("no steps changed the status: %s", got)
+	}
+}
+
+func TestCleanupReportsAFreshPlanAfterwards(t *testing.T) {
+	after := []core.CleanupHost{{Host: "home-ci", Items: []core.CleanupItem{
+		{ID: "images", Label: "unused Docker images", Bytes: 0, Class: core.CleanAuto},
+	}}}
+	fc, _, _ := setupWith(t, config.CloudSafe, &fakeHost{plan: plan, after: after}, nil)
+	fc.send(Command{ID: "a1", Action: ActCleanup, Args: `{"items":["home-ci/images"]}`})
+	if r := fc.result(t); !r.OK {
+		t.Fatalf("cleanup: %+v", r)
+	}
+	// Reports are 10 s apart: the plan made after the cleanup comes at once.
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case rep := <-fc.reports:
+			if len(rep.Cleanup) == 1 && len(rep.Cleanup[0].Items) == 1 && rep.Cleanup[0].Items[0].Bytes == 0 {
+				return
+			}
+		case <-deadline:
+			t.Fatal("no fresh plan reported after the cleanup")
+		}
 	}
 }

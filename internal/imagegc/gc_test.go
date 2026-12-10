@@ -67,6 +67,9 @@ func (f *fakeDocker) BuildCachePrune(_ context.Context, o build.CachePruneOption
 	if !o.Filters.Contains("until") {
 		return nil, errors.New("until filter required")
 	}
+	if !o.All {
+		return nil, errors.New("all required: without it only dangling cache goes, not what Plan counts")
+	}
 	return &build.CachePruneReport{CachesDeleted: []string{"a"}, SpaceReclaimed: 10}, nil
 }
 
