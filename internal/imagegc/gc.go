@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"sort"
 	"time"
 
@@ -242,7 +243,7 @@ func (c *Collector) RunWith(ctx context.Context, o RunOptions) (Result, error) {
 			core.CmdLog(ctx, "  failed: %s", err.Error())
 		} else if rep != nil {
 			res.CacheDeleted, res.CacheBytes = len(rep.CachesDeleted), rep.SpaceReclaimed
-			core.CmdLog(ctx, "  %d cache records, %s reclaimed", len(rep.CachesDeleted), core.SizeText(int64(rep.SpaceReclaimed)))
+			core.CmdLog(ctx, "  %d cache records, %s reclaimed", len(rep.CachesDeleted), core.SizeText(int64(min(rep.SpaceReclaimed, math.MaxInt64)))) //nolint:gosec // clamped to MaxInt64 first
 		}
 	}
 	return res, nil
