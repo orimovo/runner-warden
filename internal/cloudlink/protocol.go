@@ -62,10 +62,12 @@ type EnrolResponse struct {
 
 // Report is what the host sends on each interval.
 type Report struct {
-	SentAt  time.Time       `json:"sent_at"`
-	Version string          `json:"version"`
-	Actions string          `json:"actions"` // the host's cap
-	Status  json.RawMessage `json:"status"`  // GET /v1/status, as is
+	AutoUpdate string          `json:"auto_update,omitempty"`
+	SentAt     time.Time       `json:"sent_at"`
+	Version    string          `json:"version"`
+	Actions    string          `json:"actions"`  // the host's cap
+	Terminal   bool            `json:"terminal"` // effective permission for terminal.run
+	Status     json.RawMessage `json:"status"`   // GET /v1/status, as is
 	// Cleanup is the latest dry-run plan, sent when it is new.
 	Cleanup   []core.CleanupHost `json:"cleanup,omitempty"`
 	CleanupAt time.Time          `json:"cleanup_at,omitzero"`

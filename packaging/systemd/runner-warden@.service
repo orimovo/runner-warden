@@ -7,6 +7,7 @@ Requires=docker.service
 
 [Service]
 Type=simple
+# The daemon also schedules host-wide updates, including while Cloud is offline.
 ExecStart=/usr/local/bin/runner-warden daemon --instance %i
 # SIGTERM drains: no new jobs are taken, running jobs keep going in Docker
 # and are adopted again on the next start.

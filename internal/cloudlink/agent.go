@@ -37,9 +37,11 @@ var errRevoked = errors.New("runner-warden Cloud no longer accepts this host's l
 // Agent keeps an instance's Cloud link connected. It is created always and
 // idles until the instance is linked.
 type Agent struct {
-	Instance string
-	Version  string
-	Host     Host
+	UpdateStatus  func(context.Context) string
+	SetAutoUpdate func(context.Context, bool) error
+	Instance      string
+	Version       string
+	Host          Host
 	// Capability returns the host's cap, cloud.actions.
 	Capability func() string
 	Log        *slog.Logger
@@ -52,8 +54,11 @@ type Agent struct {
 	// the service asks for, which it does while someone has that job open.
 	JobLogs func() bool
 	Console ConsoleFunc
-	now     func() time.Time
-	steps   stepCache
+	// Terminal opts into terminal.run, subject to the host action cap.
+	Terminal        bool
+	terminalCommand commandFactory
+	now             func() time.Time
+	steps           stepCache
 
 	wake chan struct{} // link changed
 	kc   chan struct{} // report now
@@ -255,6 +260,10 @@ func (a *Agent) report(ctx context.Context, l *Link) (time.Duration, error) {
 		raw = withSteps(raw, a.steps.steps(ctx, a.Steps, jobsWithSteps(raw), a.now()))
 	}
 	rep := Report{SentAt: a.now().UTC(), Version: a.Version, Actions: a.capability(), Status: raw}
+	rep.Terminal = a.terminalEnabled(rep.Actions)
+	if a.UpdateStatus != nil {
+		rep.AutoUpdate = a.UpdateStatus(ctx)
+	}
 	a.mu.Lock()
 	stale := a.now().Sub(a.planAt) > planEvery
 	job := a.logJob

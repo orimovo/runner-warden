@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync/atomic"
 	"syscall"
@@ -212,6 +213,9 @@ func runDaemon(ctx context.Context, inst string) error {
 		return err
 	}
 	defer func() { _ = d.Close() }()
+	if runtime.GOOS == "linux" && os.Geteuid() == 0 {
+		loops["auto-update"] = func(ctx context.Context) error { return d.AutoUpdate(ctx, latestTag) }
+	}
 	return d.Run(ctx)
 }
 

@@ -84,7 +84,7 @@ func setupCmd() *cobra.Command {
 	f.StringSliceVar(&o.legacy, "legacy-label", nil, "extra label that marks a runs-on as self-hosted (repeatable)")
 	f.StringSliceVar(&o.windowsLabels, "windows-label", nil, "legacy label that means Windows (repeatable)")
 	f.BoolVar(&o.allowPublic, "allow-public", false, "allow public repos (untrusted code on this host)")
-	f.BoolVar(&o.autoUpdate, "auto-update", true, "install the latest release daily via "+assets.UpdateTimer)
+	f.BoolVar(&o.autoUpdate, "auto-update", true, "have the daemon install stable releases daily (preserves the existing setting unless specified)")
 	f.BoolVarP(&o.yes, "yes", "y", false, "do not ask for confirmation")
 	f.BoolVar(&o.dryRun, "dry-run", false, "stop after showing the plan")
 	return c
@@ -349,13 +349,15 @@ func runSetup(cmd *cobra.Command, o setupOpts) error {
 		return fmt.Errorf("slice: %w", err)
 	}
 	fmt.Fprintf(out, "✓ job slice %s (MemoryMax %s)\n", naming.Slice(cfg.Instance), units.BytesSize(float64(cfg.Limits.MemoryBudget)))
-	if err := installService(ctx, cfg.Instance, cfgChanged, o.autoUpdate); err != nil {
+	enabled, err := daemon.ConfigureAutoUpdate(ctx, o.autoUpdate, cmd.Flags().Changed("auto-update"))
+	if err != nil {
+		return fmt.Errorf("configure built-in updates: %w", err)
+	}
+	if err := installService(ctx, cfg.Instance, cfgChanged); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "✓ service runner-warden@%s enabled\n", cfg.Instance)
-	if o.autoUpdate {
-		fmt.Fprintf(out, "✓ daily self-update on (%s; --auto-update=false turns it off)\n", assets.UpdateTimer)
-	}
+	fmt.Fprintf(out, "✓ built-in daily updates enabled: %t\n", enabled)
 	wait := 2 * time.Minute
 	if cfg.Linux.Enabled && len(cfg.Linux.BuiltImages()) > 0 && cfg.Linux.RunnerImage() != cfg.Linux.Image {
 		// The service builds the runner image before it answers.
@@ -561,9 +563,8 @@ func printPlan(w io.Writer, cfg *config.Config, p *migrate.Plan, o setupOpts) {
 
 // installService writes the units (only when they differ), enables the
 // service and starts it; it restarts only when the service unit or config
-// changed, so a no-change re-run never interrupts running jobs. autoUpdate
-// enables (or disables) the daily self-update timer.
-func installService(ctx context.Context, inst string, cfgChanged, autoUpdate bool) error {
+// changed, so a no-change re-run never interrupts running jobs.
+func installService(ctx context.Context, inst string, cfgChanged bool) error {
 	unitChanged := false
 	for name, content := range assets.Units {
 		p := filepath.Join(systemdDir, name)
@@ -577,7 +578,7 @@ func installService(ctx context.Context, inst string, cfgChanged, autoUpdate boo
 			unitChanged = true
 		}
 	}
-	for _, a := range serviceCommands(inst, unitChanged || cfgChanged, autoUpdate) {
+	for _, a := range serviceCommands(inst, unitChanged || cfgChanged) {
 		if out, err := exec.CommandContext(ctx, "systemctl", a...).CombinedOutput(); err != nil {
 			return fmt.Errorf("systemctl %s: %w: %s", strings.Join(a, " "), err, out)
 		}
@@ -587,16 +588,12 @@ func installService(ctx context.Context, inst string, cfgChanged, autoUpdate boo
 
 // serviceCommands lists the systemctl calls: restart when something changed,
 // else start (a no-op when already running). The instance verb comes last.
-func serviceCommands(inst string, changed, autoUpdate bool) [][]string {
+func serviceCommands(inst string, changed bool) [][]string {
 	verb := "start"
 	if changed {
 		verb = "restart"
 	}
-	timer := []string{"disable", "--now", assets.UpdateTimer}
-	if autoUpdate {
-		timer = []string{"enable", "--now", assets.UpdateTimer}
-	}
-	return [][]string{{"daemon-reload"}, timer, {"enable", "runner-warden@" + inst}, {verb, "runner-warden@" + inst}}
+	return [][]string{{"daemon-reload"}, {"enable", "runner-warden@" + inst}, {verb, "runner-warden@" + inst}}
 }
 
 const systemdDir = "/etc/systemd/system"

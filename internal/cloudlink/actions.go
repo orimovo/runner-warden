@@ -15,7 +15,7 @@ import (
 )
 
 // Host is what the agent may ask of the daemon: the same operations the
-// local control API offers, and nothing else (no shell, no files).
+// local control API offers. The isolated terminal runs separately.
 type Host interface {
 	Status(ctx context.Context) (any, error)
 	CleanupPlan(ctx context.Context) ([]core.CleanupHost, error)
@@ -68,6 +68,8 @@ const (
 	ActDrain       = "drain"        // drain or undrain
 	ActKillRunner  = "runner.kill"
 	ActUpdate      = "update"
+	ActSchedule    = "update.schedule"
+	ActTerminal    = "terminal.run"
 )
 
 type cleanupArgs struct {
@@ -99,6 +101,19 @@ func (a *Agent) run(ctx context.Context, c Command, progress func(Progress)) (an
 	case ActReport:
 		a.kick()
 		return nil, nil
+	case ActTerminal:
+		if !a.terminalEnabled(capability) {
+			return nil, refuse("terminal.run requires Linux, cloud.terminal and cloud.actions = all")
+		}
+		var in struct {
+			Command string `json:"command"`
+		}
+		// Do not echo parser diagnostics or input in logs.
+		if !json.Valid([]byte(c.Args)) || args(&in) != nil || len(in.Command) > 2048 ||
+			strings.TrimSpace(in.Command) == "" || strings.ContainsRune(in.Command, 0) {
+			return nil, refuse("expected a non-empty terminal command of at most 2048 bytes")
+		}
+		return a.runTerminal(ctx, in.Command)
 	case ActCleanupPlan:
 		plan, err := a.host().CleanupPlan(ctx)
 		if err == nil {
@@ -170,6 +185,24 @@ func (a *Agent) run(ctx context.Context, c Command, progress func(Progress)) (an
 			return nil, err
 		}
 		return nil, a.host().KillRunner(ctx, in.Runner)
+	case ActSchedule:
+		if err := need(TierReview); err != nil {
+			return nil, err
+		}
+		var in struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if err := args(&in); err != nil {
+			return nil, err
+		}
+		if !json.Valid([]byte(c.Args)) || in.Enabled == nil || a.SetAutoUpdate == nil {
+			return nil, refuse("daily update setting unavailable or missing")
+		}
+		if err := a.SetAutoUpdate(ctx, *in.Enabled); err != nil {
+			a.kick() // A partially applied change needs a fresh report too.
+			return nil, err
+		}
+		return nil, nil
 	case ActUpdate:
 		var in struct {
 			Version string `json:"version"`
