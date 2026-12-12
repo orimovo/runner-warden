@@ -63,7 +63,10 @@ func (c cloudHost) Update(ctx context.Context, version string) (any, error) {
 // until the instance is linked.
 func (d *Daemon) newCloud() *cloudlink.Agent {
 	a := cloudlink.New(d.cfg.Instance, Version, cloudHost{d.controlHandlers()}, d.cfg.CloudActions, d.log.With("component", "cloud"))
+	a.UpdateStatus = dailyUpdates.status
+	a.SetAutoUpdate = dailyUpdates.set
 	a.JobLogs = d.cfg.CloudJobLogs
+	a.Terminal = d.cfg.Cloud.Terminal
 	a.Console = d.jobConsole
 	if s, ok := d.rest.(runJobLister); ok {
 		a.Steps = func(ctx context.Context, owner, repo string, runID int64) ([]cloudlink.RunJob, error) {

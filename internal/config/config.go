@@ -144,6 +144,8 @@ type Cloud struct {
 	// of its current steps, secrets masked by the runner) while someone has
 	// that job open in Cloud. Off by default.
 	JobLogs bool `toml:"job_logs,omitempty"`
+	// Terminal permits isolated Linux commands only with actions = "all".
+	Terminal bool `toml:"terminal,omitempty"`
 }
 
 // Values of cloud.actions.

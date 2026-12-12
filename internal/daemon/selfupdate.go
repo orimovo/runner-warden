@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/orimovo/runner-warden/internal/hookapi"
 )
@@ -36,13 +35,13 @@ func (d *Daemon) selfUpdate(ctx context.Context, req hookapi.UpdateRequest) hook
 	if err != nil {
 		return hookapi.UpdateResponse{Error: err.Error()}
 	}
-	unit := fmt.Sprintf("runner-warden-update-%d", time.Now().Unix())
+	unit := "runner-warden-install-release"
 	args := []string{"--unit=" + unit, "--collect", "--description=runner-warden update to " + req.Version,
 		"--property=After=network-online.target", exe, "update", "--yes", "--version", req.Version}
 	if req.RequireSignature {
 		args = append(args, "--require-signature")
 	}
-	d.log.Info("update requested over the control socket", "version", req.Version, "unit", unit)
+	d.log.Info("starting release installer", "version", req.Version, "unit", unit)
 	if out, err := runUnit(ctx, args...); err != nil {
 		return hookapi.UpdateResponse{Error: fmt.Sprintf("systemd-run: %v: %s", err, strings.TrimSpace(string(out)))}
 	}

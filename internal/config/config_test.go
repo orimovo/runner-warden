@@ -63,6 +63,9 @@ func TestLoadDefaults(t *testing.T) {
 	if c.CloudActions() != CloudSafe {
 		t.Fatalf("cloud.actions default = %q", c.CloudActions())
 	}
+	if c.Cloud.Terminal {
+		t.Fatal("cloud.terminal must be off unless set")
+	}
 	if c.CloudJobLogs() {
 		t.Fatal("cloud.job_logs must be off unless set")
 	}

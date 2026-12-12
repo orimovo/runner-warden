@@ -10,9 +10,10 @@ import (
 )
 
 func TestSelfUpdate(t *testing.T) {
+	oldRun, oldVersion := runUnit, Version
+	t.Cleanup(func() { runUnit, Version = oldRun, oldVersion })
 	var got []string
 	runUnit = func(_ context.Context, args ...string) ([]byte, error) { got = args; return nil, nil }
-	defer func() { Version = "dev" }()
 	Version = "0.17.1"
 	d := &Daemon{log: slog.New(slog.DiscardHandler)}
 

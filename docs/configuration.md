@@ -533,7 +533,23 @@ actions = "safe"
 # Send a running job's console output while someone has that job open in
 # the dashboard (default false). See "Job output" in cloud-protocol.md.
 job_logs = false
+# Allow one-shot Linux diagnostic commands only with actions = "all".
+# Commands can read world-readable files. Output is sent without masking.
+terminal = false
 ```
+
+The Linux daemon schedules automatic updates even when Cloud is unlinked.
+It stores the host-wide preference and next check in
+`/var/lib/runner-warden/auto-update.json`. The first upgraded instance
+imports the old timer setting and disables the legacy timer. Subsequent
+setup runs preserve that choice unless you pass `--auto-update=true` or
+`--auto-update=false`. The Cloud **Update** dialog changes the same setting.
+
+One instance checks for the latest stable release each day between 04:00
+and 06:00 local time. A missed check runs when a daemon comes back online.
+A failed lookup or installer launch retries after an hour. Only a newer
+release starts the installer. It runs in a transient systemd unit so it
+can replace the binary and restart all active instances.
 
 With `job_logs = true`, opening a job in the dashboard shows its steps'
 output as the runner writes it. Only that one job's output is sent, only

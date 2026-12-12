@@ -8,9 +8,8 @@ Version 1.
 
 - The host connects **out** over HTTPS only. Nothing listens on the host
   for Cloud, and Cloud never connects in.
-- The agent runs inside the daemon and uses the same handlers as the local
-  control socket, so Cloud can ask for nothing the CLI can't do (no shell,
-  no file reads, no config edits).
+- The agent runs inside the daemon and uses the local control handlers for
+  host operations. The optional Linux terminal runs in an isolated service.
 - Cloud is never in a job's path: if it is unreachable the daemon carries
   on, and the agent retries with backoff (5 s doubling to 2 min).
 
@@ -86,7 +85,7 @@ stops, marks the link revoked, and waits for `cloud link` again.
 `POST /agent/v1/report`
 
 ```json
-{"sent_at":"2026-12-09T22:00:00Z","version":"v0.21.0","actions":"safe",
+{"sent_at":"2026-12-09T22:00:00Z","version":"v0.21.0","actions":"safe","terminal":false,"auto_update":"on",
  "status": { … GET /v1/status, unchanged … },
  "cleanup": [ … `cleanup --dry-run --json` hosts … ], "cleanup_at":"…"}
 ```
@@ -197,8 +196,10 @@ The agent refuses (and reports as refused, changing nothing) a command that:
 | `cleanup` | `{"items":["host/id",…],"delete":["name",…]}` | the highest class among the items, from the host's own fresh plan |
 | `mac.cleanup` | `{"host":"kyle-mac"}` (optional) | auto |
 | `config.sync` | | auto |
+| `terminal.run` | `{"command":"uname -r"}` | confirm, also requires `cloud.terminal` |
 | `drain` | `{"on":true}` | review |
 | `runner.kill` | `{"runner":"name"}` | review |
+| `update.schedule` | `{"enabled":true}` | review |
 | `update` | `{"version":"v0.21.0"}` | review |
 
 `cleanup` items must be in the host's current dry-run plan; the dashboard's
@@ -213,6 +214,43 @@ be typed. Nothing in the `confirm` class ever runs automatically.
 | `read-only` | read |
 | `safe` (default) | read, auto, review |
 | `all` | read, auto, review, confirm |
+
+### Host updates
+
+The dashboard limits both actions to owners and admins. `update` starts
+the existing verified release installer for an explicit tag. Success means
+the installer started. Check the version in a subsequent report to confirm
+installation. Updates affect all instances sharing the binary.
+
+The report field `auto_update` describes the built-in host-wide schedule.
+Values are `on`, `off` and `unavailable` (also the default when absent).
+`update.schedule` persists the enabled setting in Runner Warden. The daemon
+checks for stable releases independently of Cloud and uses the existing
+release installer only for newer versions.
+
+### Isolated terminal
+
+The top-level report field `terminal` is true only on Linux with both
+`actions = "all"` and `terminal = true` under `[cloud]`. Missing means off.
+This reports permission. Launch still requires a working systemd manager
+that accepts the isolation settings. The agent refuses empty commands,
+NUL characters and commands longer than 2048 UTF-8 bytes.
+
+Each signed request starts a fresh non-interactive `/bin/sh` under a
+transient systemd user identity. The agent pipes the script to stdin.
+The service has no network or home access, hides other users' processes,
+has private temporary directories and devices, and can read world-readable
+host files outside protected paths. Output goes to Cloud without masking.
+The service gets 30 seconds, 128 MiB of memory, 32 tasks and half a CPU.
+There is no fallback to running the command as the daemon.
+
+Results use the original `command_id`. The agent combines stdout and stderr
+and keeps the first 32 KiB. A nonzero exit keeps the same output fields
+with `ok=false`. Launcher failures and timeouts can omit `output`.
+
+```json
+{"command_id":"cmd_…","ok":true,"output":{"text":"6.8.0\n","exit_code":0,"truncated":false}}
+```
 
 ### Results
 

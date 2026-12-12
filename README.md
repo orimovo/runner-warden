@@ -44,7 +44,7 @@ Then change workflows to `runs-on: my-ci-linux` (setup opens a PR per repo for y
 
 More machines: run `sudo runner-warden host add` once per machine. It asks what kind of machine it is and how to reach it, shows the one step to run there (trusting this instance's SSH key), checks it, offers to fix what's missing (Docker Engine in WSL, a WSL keep-alive task) and restarts the service.
 
-`runner-warden` is a single binary. With no arguments on a terminal it opens a menu; `runner-warden --help` lists every command. `runner-warden update` keeps it current without sudo: the service downloads, verifies and installs the release itself, and a CLI in `~/.local/bin` updates its own copy. `setup` also enables `runner-warden-update.timer`, which runs `update` daily around 04:00–06:00 (`setup --auto-update=false` turns it off).
+`runner-warden` is a single binary. With no arguments on a terminal it opens a menu; `runner-warden --help` lists every command. `runner-warden update` keeps it current without sudo: the service downloads, verifies and installs the release itself, and a CLI in `~/.local/bin` updates its own copy. The Linux daemon checks for stable releases daily between 04:00 and 06:00 local time. It works without Cloud or a separate timer. New installations enable this by default. Use `setup --auto-update=false` to turn it off or `setup --auto-update=true` to turn it back on.
 
 Needs: Linux with systemd and cgroup v2, Docker 25+, `gh` logged in as a user with `repo` (+ `admin:org` for orgs, `workflow` for the label sweep).
 
