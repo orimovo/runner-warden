@@ -264,6 +264,12 @@ changed values in `changes`. Supported keys are `memory_budget`,
 `default_job_mem` (positive whole MiB or GiB), `max_runners`, `lanes`
 and `max_parked`.
 
+Agents supporting Cloud access proposals also report three strings for
+`[cloud]` together. These are `cloud_actions` (maps to `actions`, one of
+`read-only`, `safe`, `all`), `terminal` and `job_logs` (each `true` or `false`).
+Enabling the terminal requires all actions. Review permissions before
+merging. Read-only mode prevents subsequent Cloud proposals.
+
 The host verifies the branch tip, fetches the file at the reviewed SHA,
 checks the full edited config and creates a new branch and draft PR.
 The credential needs write access to contents and pull requests. The

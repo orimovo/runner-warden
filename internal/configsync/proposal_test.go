@@ -103,9 +103,11 @@ func TestProposeDraft(t *testing.T) {
 	status := e.s.Status()
 	data = strings.Replace(live, `memory_budget = "22GiB"`, "  memory_budget = '22GiB'  # keep\nmax_runners=3", 1)
 	want = strings.Replace(data, "[limits]\n  memory_budget = '22GiB'  # keep\nmax_runners=3", "[limits]\ndefault_job_mem = \"512MiB\"\nlanes = 100\nmax_parked = 10000\n  memory_budget = \"24GiB\"  # keep\nmax_runners=0", 1)
+	data += "\n[cloud]\nactions = \"safe\" # keep\nterminal = false\n"
+	want += "\n[cloud]\njob_logs = true\nactions = \"all\" # keep\nterminal = true\n"
 	data = strings.ReplaceAll(data, "\n", "\r\n")
 	want = strings.ReplaceAll(want, "\n", "\r\n")
-	p.Changes = map[string]string{"memory_budget": "24GiB", "lanes": "100", "max_parked": "10000", "max_runners": "0", "default_job_mem": "512MiB"}
+	p.Changes = map[string]string{"cloud_actions": "all", "terminal": "true", "job_logs": "true", "memory_budget": "24GiB", "lanes": "100", "max_parked": "10000", "max_runners": "0", "default_job_mem": "512MiB"}
 	pr, err := e.s.Propose(t.Context(), p)
 	if err != nil || !pr.Created || pr.Number != 42 || pr.URL != "https://github.com/acme/infra/pull/42" {
 		t.Fatalf("%+v %v", pr, err)
@@ -118,7 +120,7 @@ func TestProposeDraft(t *testing.T) {
 func TestProposeRejectsBeforeGitHub(t *testing.T) {
 	e, p := proposalSetup(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected GitHub request") })
 	for _, changes := range []map[string]string{
-		nil, {"prefix": "new"}, {"lanes": "0"}, {"lanes": "101"}, {"lanes": "+1"}, {"max_parked": "0"}, {"max_parked": "10001"}, {"max_runners": "-1"}, {"max_runners": "10001"},
+		nil, {"terminal": "1"}, {"job_logs": "yes"}, {"cloud_actions": "admin"}, {"prefix": "new"}, {"lanes": "0"}, {"lanes": "101"}, {"lanes": "+1"}, {"max_parked": "0"}, {"max_parked": "10001"}, {"max_runners": "-1"}, {"max_runners": "10001"},
 		{"memory_budget": "0GiB"}, {"default_job_mem": "2GB"}, {"memory_budget": "1GiB\n[linux]"}, {"lanes": "3", "token_file": "secret"},
 	} {
 		p.Changes = changes
@@ -148,6 +150,7 @@ func TestProposeRejectsBeforeWrites(t *testing.T) {
 		{"denied", 403, "GitHub request failed"},
 		{"tag", 404, "config source must be a branch"},
 		{"stale", 200, "config source or commit changed"},
+		{"terminal", 200, errInvalid.Error()},
 		{"noop", 200, "no config changes"},
 		{"invalid", 200, "config validation failed"},
 	} {
@@ -177,9 +180,20 @@ func TestProposeRejectsBeforeWrites(t *testing.T) {
 				data += "secret = ]"
 			}
 			p.Changes = map[string]string{"memory_budget": "22528MiB", "lanes": "4"}
+			if test.name == "terminal" {
+				p.Changes = map[string]string{"terminal": "true", "cloud_actions": "safe"}
+			}
 			if _, err := e.s.Propose(t.Context(), p); err == nil || err.Error() != test.want {
 				t.Errorf("got %v, want %s", err, test.want)
 			}
 		})
+	}
+}
+
+func TestAddCloudTable(t *testing.T) {
+	data := "[limits]\r\nlanes = 2\r\n"
+	got := editProposal(data, map[string]string{"cloud_actions": "all", "terminal": "true"})
+	if string(got) != data+"\r\n[cloud]\r\nactions = \"all\"\r\nterminal = true\r\n" {
+		t.Fatalf("unexpected config %q", got)
 	}
 }

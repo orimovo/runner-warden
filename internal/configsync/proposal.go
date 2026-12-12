@@ -19,7 +19,7 @@ import (
 	gh "github.com/orimovo/runner-warden/internal/github"
 )
 
-// Proposal describes changes to a specific synced revision of [limits].
+// Proposal describes changes to a specific synced revision of [limits] and [cloud].
 type Proposal struct {
 	Commit  string            `json:"commit"`
 	Source  string            `json:"source"`
@@ -54,7 +54,7 @@ func (s *Syncer) Propose(ctx context.Context, p Proposal) (gh.PR, error) {
 		!fullSHA.MatchString(p.Commit) || p.Commit != st.Commit || st.Pending != "" {
 		return gh.PR{}, errChanged
 	}
-	if len(p.Changes) == 0 || !applyLimits(&config.Limits{}, p.Changes) {
+	if len(p.Changes) == 0 || !applyProposal(&config.Config{}, p.Changes) {
 		return gh.PR{}, errInvalid
 	}
 	c, err := s.client(*src)
@@ -86,12 +86,15 @@ func (s *Syncer) Propose(ctx context.Context, p Proposal) (gh.PR, error) {
 	if err != nil {
 		return gh.PR{}, errValidation
 	}
-	before := want.Limits
-	applyLimits(&want.Limits, p.Changes)
-	if want.Limits == before {
+	before, cloud := want.Limits, want.Cloud
+	applyProposal(want, p.Changes)
+	if (cloud.Actions != want.Cloud.Actions || cloud.Terminal != want.Cloud.Terminal) && want.Cloud.Terminal && want.CloudActions() != config.CloudAll {
+		return gh.PR{}, errInvalid
+	}
+	if want.Limits == before && cloud == want.Cloud {
 		return gh.PR{}, errors.New("no config changes")
 	}
-	edited := editLimits(string(data), p.Changes)
+	edited := editProposal(string(data), p.Changes)
 	// Verify the entire interpreted file. A lookalike key in a multiline
 	// string or another table must never be changed by the text edit.
 	got, err := Validate(edited, s.o.Current, s.o.Instance)
@@ -99,7 +102,7 @@ func (s *Syncer) Propose(ctx context.Context, p Proposal) (gh.PR, error) {
 		return gh.PR{}, errValidation
 	}
 	pr, err := writer.DraftFilePR(ctx, owner, repo, "runner-warden/config-"+rand.Text(), src.Ref, tip,
-		"Update Runner Warden limits", "Review the proposed limits before merging. The host will pick up merged changes through normal config sync.",
+		"Update Runner Warden configuration", "Review the proposed settings and any changes to Cloud permissions before merging. The host will pick up merged changes through normal config sync.",
 		gh.FileChange{Path: src.Path, Content: edited})
 	if err != nil {
 		return gh.PR{}, proposalError(err)
@@ -118,9 +121,24 @@ func proposalError(err error) error {
 	return errors.New("GitHub request failed")
 }
 
-func applyLimits(l *config.Limits, changes map[string]string) bool {
+func applyProposal(cfg *config.Config, changes map[string]string) bool {
+	l := &cfg.Limits
 	for k, v := range changes {
 		switch k {
+		case "cloud_actions":
+			if v != config.CloudSafe && v != config.CloudReadOnly && v != config.CloudAll {
+				return false
+			}
+			cfg.Cloud.Actions = v
+		case "terminal", "job_logs":
+			if v != "true" && v != "false" {
+				return false
+			}
+			if k == "terminal" {
+				cfg.Cloud.Terminal = v == "true"
+			} else {
+				cfg.Cloud.JobLogs = v == "true"
+			}
 		case "memory_budget", "default_job_mem":
 			var size config.Size
 			if !sizeValue.MatchString(v) || size.UnmarshalText([]byte(v)) != nil || size <= 0 {
@@ -156,28 +174,55 @@ func applyLimits(l *config.Limits, changes map[string]string) bool {
 
 var (
 	limitsHeader = regexp.MustCompile(`^[ \t]*\[[ \t]*["']?limits["']?[ \t]*\][ \t]*(#.*)?\r?$`)
-	limitLine    = regexp.MustCompile(`^([ \t]*["']?([a-z_]+)["']?[ \t]*=[ \t]*)([^#\r\n]*?)([ \t]*(#.*)?\r?)$`)
+	cloudHeader  = regexp.MustCompile(`^[ \t]*\[[ \t]*["']?cloud["']?[ \t]*\][ \t]*(#.*)?\r?$`)
+	scalarLine   = regexp.MustCompile(`^([ \t]*["']?([a-z_]+)["']?[ \t]*=[ \t]*)([^#\r\n]*?)([ \t]*(#.*)?\r?)$`)
 )
 
-// Replace scalar values in place. Insert missing keys just after the header
-// so trailing comments and blank lines stay attached to the next section.
-func editLimits(data string, changes map[string]string) []byte {
-	lines := strings.Split(data, "\n")
-	header := slices.IndexFunc(lines, limitsHeader.MatchString)
-	if header < 0 {
-		return nil
-	}
-	values := maps.Clone(changes)
-	for _, key := range []string{"memory_budget", "default_job_mem"} {
-		if v, ok := values[key]; ok {
-			values[key] = strconv.Quote(v)
+func editProposal(data string, changes map[string]string) []byte {
+	limits, cloud := map[string]string{}, map[string]string{}
+	for k, v := range changes {
+		switch k {
+		case "cloud_actions":
+			cloud["actions"] = strconv.Quote(v)
+		case "job_logs", "terminal":
+			cloud[k] = v
+		case "memory_budget", "default_job_mem":
+			limits[k] = strconv.Quote(v)
+		default:
+			limits[k] = v
 		}
 	}
+	lines := strings.Split(data, "\n")
+	if len(limits) > 0 {
+		header := slices.IndexFunc(lines, limitsHeader.MatchString)
+		if header < 0 {
+			return nil
+		}
+		editTable(lines, header, limits)
+	}
+	if len(cloud) > 0 {
+		header := slices.IndexFunc(lines, cloudHeader.MatchString)
+		if header < 0 {
+			suffix := ""
+			if strings.Contains(data, "\r\n") {
+				suffix = "\r"
+			}
+			lines[len(lines)-1] += suffix
+			header = len(lines)
+			lines = append(lines, "[cloud]"+suffix, "")
+		}
+		editTable(lines, header, cloud)
+	}
+	return []byte(strings.Join(lines, "\n"))
+}
+
+// Replace scalar values in place and insert missing keys after the header.
+func editTable(lines []string, header int, values map[string]string) {
 	for i := header + 1; i < len(lines); i++ {
 		if strings.HasPrefix(strings.TrimSpace(lines[i]), "[") {
 			break
 		}
-		if m := limitLine.FindStringSubmatch(lines[i]); m != nil {
+		if m := scalarLine.FindStringSubmatch(lines[i]); m != nil {
 			if v, ok := values[m[2]]; ok {
 				lines[i] = m[1] + v + m[4]
 				delete(values, m[2])
@@ -191,5 +236,4 @@ func editLimits(data string, changes map[string]string) []byte {
 	for _, key := range slices.Sorted(maps.Keys(values)) {
 		lines[header] += "\n" + key + " = " + values[key] + suffix
 	}
-	return []byte(strings.Join(lines, "\n"))
 }
