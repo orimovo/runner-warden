@@ -100,10 +100,11 @@ func (d *Daemon) configTools() (string, *cloudlink.ConfigEditor) {
 	if d.sync == nil || src == nil {
 		return login, nil
 	}
-	return login, configEditor(*src, d.sync.Status(), d.cfg.Limits)
+	return login, configEditor(*src, d.sync.Status(), d.cfg)
 }
 
-func configEditor(src configsync.Source, st configsync.Status, limits config.Limits) *cloudlink.ConfigEditor {
+func configEditor(src configsync.Source, st configsync.Status, cfg *config.Config) *cloudlink.ConfigEditor {
+	limits := cfg.Limits
 	if st.Commit == "" || st.Pending != "" || (st.Result != configsync.ResultInSync && st.Result != configsync.ResultApplied) ||
 		src.Repo != st.Repo || src.Path != st.Path || src.Ref != st.Ref {
 		return nil
@@ -118,6 +119,7 @@ func configEditor(src configsync.Source, st configsync.Status, limits config.Lim
 		return strconv.FormatInt(int64(v), 10) + "B"
 	}
 	return &cloudlink.ConfigEditor{Source: src.String(), Commit: st.Commit, Values: map[string]string{
+		"cloud_actions": cfg.CloudActions(), "terminal": strconv.FormatBool(cfg.Cloud.Terminal), "job_logs": strconv.FormatBool(cfg.Cloud.JobLogs),
 		"memory_budget": size(limits.MemoryBudget), "default_job_mem": size(limits.DefaultJobMem),
 		"lanes": strconv.Itoa(limits.Lanes), "max_runners": strconv.Itoa(limits.MaxRunners), "max_parked": strconv.Itoa(limits.MaxParked),
 	}}
