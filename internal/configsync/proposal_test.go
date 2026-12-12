@@ -3,6 +3,7 @@ package configsync
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -121,7 +122,7 @@ func TestProposeRejectsBeforeGitHub(t *testing.T) {
 		{"memory_budget": "0GiB"}, {"default_job_mem": "2GB"}, {"memory_budget": "1GiB\n[linux]"}, {"lanes": "3", "token_file": "secret"},
 	} {
 		p.Changes = changes
-		if _, err := e.s.Propose(t.Context(), p); err != errInvalid {
+		if _, err := e.s.Propose(t.Context(), p); !errors.Is(err, errInvalid) {
 			t.Errorf("%v: %v", changes, err)
 		}
 	}
@@ -131,7 +132,7 @@ func TestProposeRejectsBeforeGitHub(t *testing.T) {
 		if commit == proposalTip {
 			p.Source += "other"
 		}
-		if _, err := e.s.Propose(t.Context(), p); err != errChanged {
+		if _, err := e.s.Propose(t.Context(), p); !errors.Is(err, errChanged) {
 			t.Errorf("stale source: %v", err)
 		}
 	}
