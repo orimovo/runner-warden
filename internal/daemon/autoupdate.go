@@ -67,7 +67,6 @@ func (s updateSchedule) save(st scheduleState) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
 	_, err = f.Write(b)
 	if err == nil {
 		err = f.Sync()
@@ -75,10 +74,13 @@ func (s updateSchedule) save(st scheduleState) error {
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
-	if err != nil {
-		return err
+	if err == nil {
+		err = os.Rename(f.Name(), filepath.Join(s.dir, "auto-update.json"))
 	}
-	return os.Rename(f.Name(), filepath.Join(s.dir, "auto-update.json"))
+	if err != nil {
+		return errors.Join(err, os.Remove(f.Name()))
+	}
+	return nil
 }
 
 const legacyTimer = "runner-warden-update.timer"

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -149,5 +151,23 @@ func TestBuiltinUpdaterUsesVerifiedInstaller(t *testing.T) {
 	}
 	if on, err := ConfigureAutoUpdate(t.Context(), true, false); err != nil || on {
 		t.Fatal("setup overwrote opt-out", err)
+	}
+}
+
+func TestScheduleSaveCleansUpAfterFailedRename(t *testing.T) {
+	s := updateSchedule{dir: t.TempDir()}
+	// A directory at the destination prevents replacing it with a file.
+	if err := os.Mkdir(filepath.Join(s.dir, "auto-update.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.save(scheduleState{Enabled: true}); err == nil {
+		t.Fatal("expected rename to fail")
+	}
+	files, err := os.ReadDir(s.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || files[0].Name() != "auto-update.json" {
+		t.Fatalf("unexpected files after failed save: %v", files)
 	}
 }
