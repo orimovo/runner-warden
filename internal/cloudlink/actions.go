@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/configsync"
 	"github.com/orimovo/runner-warden/internal/core"
 )
 
@@ -24,6 +25,7 @@ type Host interface {
 	Drain(on bool) error
 	KillRunner(ctx context.Context, name string) error
 	ConfigSync(ctx context.Context) (any, error)
+	GitHubLogin(ctx context.Context, prompt func(userCode string, expiresIn int) error) (string, error)
 	Update(ctx context.Context, version string) (any, error)
 }
 
@@ -60,16 +62,18 @@ func refuse(format string, a ...any) error {
 
 // Action names.
 const (
-	ActReport      = "report"       // send a report now
-	ActCleanupPlan = "cleanup.plan" // dry run, every host
-	ActCleanup     = "cleanup"      // run named cleanup items
-	ActMacCleanup  = "mac.cleanup"  // the Mac's automatic pass now
-	ActConfigSync  = "config.sync"  // check the linked config file now
-	ActDrain       = "drain"        // drain or undrain
-	ActKillRunner  = "runner.kill"
-	ActUpdate      = "update"
-	ActSchedule    = "update.schedule"
-	ActTerminal    = "terminal.run"
+	ActReport        = "report" // send a report now
+	ActTerminal      = "terminal.run"
+	ActCleanupPlan   = "cleanup.plan" // dry run, every host
+	ActCleanup       = "cleanup"      // run named cleanup items
+	ActMacCleanup    = "mac.cleanup"  // the Mac's automatic pass now
+	ActConfigSync    = "config.sync"  // check the linked config file now
+	ActConfigPropose = "config.propose"
+	ActGitHubLogin   = "github.login" // link this host via GitHub device flow
+	ActDrain         = "drain"        // drain or undrain
+	ActKillRunner    = "runner.kill"
+	ActUpdate        = "update"
+	ActSchedule      = "update.schedule"
 )
 
 type cleanupArgs struct {
@@ -78,7 +82,7 @@ type cleanupArgs struct {
 }
 
 // run checks a verified command against the cap and runs it.
-func (a *Agent) run(ctx context.Context, c Command, progress func(Progress)) (any, error) {
+func (a *Agent) run(ctx context.Context, c Command, progress func(Progress) error) (any, error) {
 	capability := a.capability()
 	need := func(tier string) error {
 		if !allowed(capability, tier) {
@@ -143,7 +147,12 @@ func (a *Agent) run(ctx context.Context, c Command, progress func(Progress)) (an
 		if err := need(tier); err != nil {
 			return nil, err
 		}
-		return a.cleanupSteps(ctx, c.ID, plan, in.Items, in.Delete, progress)
+		return a.cleanupSteps(ctx, c.ID, plan, in.Items, in.Delete, func(p Progress) {
+			// Cleanup progress is best effort. Each update includes earlier steps.
+			if err := progress(p); err != nil {
+				a.Log.Debug("cloud: progress not sent", "id", p.CommandID, "error", err.Error())
+			}
+		})
 	case ActMacCleanup:
 		var in struct {
 			Host string `json:"host,omitempty"`
@@ -160,6 +169,38 @@ func (a *Agent) run(ctx context.Context, c Command, progress func(Progress)) (an
 			return nil, err
 		}
 		return a.host().ConfigSync(ctx)
+	case ActConfigPropose:
+		if err := need(TierReview); err != nil {
+			return nil, err
+		}
+		if a.Propose == nil {
+			return nil, refuse("config source unavailable")
+		}
+		var in configsync.Proposal
+		if len(c.Args) > 4096 || !json.Valid([]byte(c.Args)) || args(&in) != nil || in.Source == "" || in.Commit == "" || len(in.Changes) == 0 {
+			return nil, refuse("invalid config changes")
+		}
+		ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+		defer cancel()
+		pr, err := a.Propose(ctx, in)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"number": pr.Number, "url": pr.URL}, nil
+	case ActGitHubLogin:
+		if err := need(TierReview); err != nil {
+			return nil, err
+		}
+		if c.Args != "" && strings.TrimSpace(c.Args) != "{}" {
+			return nil, refuse("github.login takes no arguments")
+		}
+		login, err := a.host().GitHubLogin(ctx, func(userCode string, expiresIn int) error {
+			return progress(Progress{CommandID: c.ID, UserCode: userCode, ExpiresIn: expiresIn})
+		})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"login": login}, nil
 	case ActDrain:
 		var in struct {
 			On bool `json:"on"`

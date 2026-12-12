@@ -509,10 +509,6 @@ func (r *REST) CommitFiles(ctx context.Context, owner, repo, branch, message str
 		return "", false, wrap("get branch ref", resp, err)
 	}
 	tip := ref.GetObject().GetSHA()
-	commit, resp, err := r.c.Git.GetCommit(ctx, owner, repo, tip)
-	if err != nil {
-		return "", false, wrap("get tip commit", resp, err)
-	}
 	var entries []*github.TreeEntry
 	for _, f := range files {
 		cur, _, gerr := r.GetFile(ctx, owner, repo, f.Path, branch)
@@ -530,20 +526,33 @@ func (r *REST) CommitFiles(ctx context.Context, owner, repo, branch, message str
 	if len(entries) == 0 {
 		return tip, false, nil
 	}
+	sha, err = r.createCommit(ctx, owner, repo, tip, message, entries)
+	if err != nil {
+		return "", false, err
+	}
+	if _, resp, err = r.c.Git.UpdateRef(ctx, owner, repo, "heads/"+branch, github.UpdateRef{SHA: sha}); err != nil {
+		return "", false, wrap("update branch", resp, err)
+	}
+	return sha, true, nil
+}
+
+// createCommit builds a commit without moving any branch.
+func (r *REST) createCommit(ctx context.Context, owner, repo, tip, message string, entries []*github.TreeEntry) (string, error) {
+	commit, resp, err := r.c.Git.GetCommit(ctx, owner, repo, tip)
+	if err != nil {
+		return "", wrap("get tip commit", resp, err)
+	}
 	tree, resp, err := r.c.Git.CreateTree(ctx, owner, repo, commit.GetTree().GetSHA(), entries)
 	if err != nil {
-		return "", false, wrap("create tree", resp, err)
+		return "", wrap("create tree", resp, err)
 	}
 	nc, resp, err := r.c.Git.CreateCommit(ctx, owner, repo, github.Commit{
 		Message: new(message), Tree: tree, Parents: []*github.Commit{{SHA: new(tip)}},
 	}, nil)
 	if err != nil {
-		return "", false, wrap("create commit", resp, err)
+		return "", wrap("create commit", resp, err)
 	}
-	if _, resp, err = r.c.Git.UpdateRef(ctx, owner, repo, "heads/"+branch, github.UpdateRef{SHA: nc.GetSHA()}); err != nil {
-		return "", false, wrap("update branch", resp, err)
-	}
-	return nc.GetSHA(), true, nil
+	return nc.GetSHA(), nil
 }
 
 // PR is an opened or reused pull request.

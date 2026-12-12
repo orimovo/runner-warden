@@ -21,6 +21,8 @@ var GitHubURL = "https://github.com"
 // ErrDenied means the person declined the sign-in at GitHub.
 var ErrDenied = errors.New("the sign-in was declined at GitHub")
 
+var errExpired = errors.New("the sign-in code expired: try again")
+
 // clientID is the build's client ID, or the environment's.
 func clientID() string {
 	if v := strings.TrimSpace(os.Getenv("RUNNER_WARDEN_GITHUB_CLIENT_ID")); v != "" {
@@ -103,6 +105,29 @@ func StartDevice(ctx context.Context, scopes []string) (DeviceCode, error) {
 	return DeviceCode{UserCode: r.UserCode, VerificationURI: r.VerificationURI, ExpiresIn: r.ExpiresIn, Interval: r.Interval, deviceCode: r.DeviceCode}, nil
 }
 
+// DeviceLogin obtains a token locally. Only the user code and its lifetime
+// are shown remotely. Keep provider errors out of command history and logs.
+func DeviceLogin(ctx context.Context, prompt func(userCode string, expiresIn int) error) (string, error) {
+	dc, err := StartDevice(ctx, nil)
+	if err != nil || dc.deviceCode == "" || dc.UserCode == "" || dc.ExpiresIn <= 0 {
+		return "", errors.New("could not start GitHub device sign-in")
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(dc.ExpiresIn)*time.Second)
+	defer cancel()
+	if err := prompt(dc.UserCode, dc.ExpiresIn); err != nil {
+		return "", errors.New("could not send the GitHub verification code to Cloud")
+	}
+	token, err := WaitDevice(ctx, dc)
+	switch {
+	case err == nil, errors.Is(err, ErrDenied), errors.Is(err, context.Canceled):
+		return token, err
+	case errors.Is(err, errExpired), errors.Is(err, context.DeadlineExceeded):
+		return "", errExpired
+	default:
+		return "", errors.New("GitHub device sign-in failed")
+	}
+}
+
 // WaitDevice polls until the person has entered the code (or declined, or
 // it expired) and returns the token.
 func WaitDevice(ctx context.Context, dc DeviceCode) (string, error) {
@@ -115,7 +140,7 @@ func WaitDevice(ctx context.Context, dc DeviceCode) (string, error) {
 		case <-time.After(interval):
 		}
 		if time.Now().After(deadline) {
-			return "", errors.New("the sign-in code expired: try again")
+			return "", errExpired
 		}
 		r, err := post(ctx, "/login/oauth/access_token", url.Values{
 			"client_id":   {clientID()},
@@ -137,7 +162,7 @@ func WaitDevice(ctx context.Context, dc DeviceCode) (string, error) {
 		case "access_denied":
 			return "", ErrDenied
 		case "expired_token":
-			return "", errors.New("the sign-in code expired: try again")
+			return "", errExpired
 		default:
 			return "", fmt.Errorf("GitHub sign-in: %s %s", r.Error, r.ErrorDesc)
 		}

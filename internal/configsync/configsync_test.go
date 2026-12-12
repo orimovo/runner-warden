@@ -412,3 +412,24 @@ func TestSyncerStartedClearsItsPendingCommit(t *testing.T) {
 		t.Fatalf("saved %+v", st)
 	}
 }
+
+func TestSyncRetriesWithRenewedGitHubLink(t *testing.T) {
+	e := setup(t)
+	e.link(t)
+	e.gh.set("aaaaaaaa1", "ci/config.toml", read(t, e.live))
+	token := "expired"
+	e.s.o.LinkToken = func() string { return token }
+	e.s.o.NewGitHub = func(got string) (GitHub, error) {
+		if got != "renewed" {
+			return &fakeGH{err: errors.New("401 Bad credentials")}, nil
+		}
+		return e.gh, nil
+	}
+	if st := e.s.Check(t.Context()); st.Result != ResultError || !strings.Contains(st.Error, "401") {
+		t.Fatalf("expected authentication failure, got %+v", st)
+	}
+	token = "renewed"
+	if st := e.s.Check(t.Context()); st.Result != ResultInSync || st.Error != "" || st.Commit != "aaaaaaaa1" {
+		t.Fatalf("sync after renewing link: %+v", st)
+	}
+}

@@ -71,6 +71,13 @@ func (f *fakeHost) KillRunner(context.Context, string) error    { return nil }
 func (f *fakeHost) ConfigSync(context.Context) (any, error)     { return nil, nil }
 func (f *fakeHost) Update(context.Context, string) (any, error) { return nil, nil }
 
+func (f *fakeHost) GitHubLogin(_ context.Context, prompt func(string, int) error) (string, error) {
+	if err := prompt("WXYZ-1234", 900); err != nil {
+		return "", err
+	}
+	return "octocat", nil
+}
+
 var plan = []core.CleanupHost{{Host: "home-ci", Items: []core.CleanupItem{
 	{ID: "images", Label: "unused Docker images", Bytes: 8e9, Class: core.CleanAuto},
 	{ID: "volumes", Class: core.CleanReview},
@@ -270,6 +277,36 @@ func TestLinkReportsAndRunsSignedCommands(t *testing.T) {
 	h.mu.Unlock()
 }
 
+func TestSignedGitHubLogin(t *testing.T) {
+	fc, _, _ := setup(t, config.CloudSafe)
+	now := time.Now().Unix()
+	forged := Command{ID: "forged", HostID: "h1", Action: ActGitHubLogin, IssuedAt: now, ExpiresAt: now + 60}
+	forged.Sign(strings.Repeat("cd", 32))
+	fc.mu.Lock()
+	fc.queue = append(fc.queue, forged)
+	fc.mu.Unlock()
+	if r := fc.result(t); !r.Refused || !strings.Contains(r.Error, "signature") {
+		t.Fatalf("forged login: %+v", r)
+	}
+	fc.send(Command{ID: "args", Action: ActGitHubLogin, Args: `{"token":"untrusted"}`})
+	if r := fc.result(t); !r.Refused || strings.Contains(r.Error, "untrusted") {
+		t.Fatalf("unexpected arguments: %+v", r)
+	}
+	if len(fc.progress) != 0 {
+		t.Fatal("a refused login prompted the user")
+	}
+
+	fc.send(Command{ID: "login", Action: "github.login", Args: "{}"})
+	r := fc.result(t)
+	out, _ := json.Marshal(r.Output)
+	if !r.OK || string(out) != `{"login":"octocat"}` || len(fc.progress) != 1 {
+		t.Fatalf("login: %+v, prompts: %d", r, len(fc.progress))
+	}
+	if p := <-fc.progress; p.CommandID != "login" || p.UserCode != "WXYZ-1234" || p.ExpiresIn != 900 {
+		t.Fatalf("prompt: %+v", p)
+	}
+}
+
 func TestCleanupRunsItemByItemAndSendsProgress(t *testing.T) {
 	old := progressEvery
 	progressEvery = time.Hour // only the per-step sends
@@ -367,6 +404,10 @@ func TestCapability(t *testing.T) {
 
 func TestReadOnlyRefusesDrainAndAllowsConfirm(t *testing.T) {
 	fc, _, _ := setup(t, config.CloudReadOnly)
+	fc.send(Command{ID: "login", Action: ActGitHubLogin})
+	if r := fc.result(t); !r.Refused || len(fc.progress) != 0 {
+		t.Fatalf("read-only login: %+v", r)
+	}
 	fc.send(Command{ID: "d", Action: ActDrain, Args: `{"on":true}`})
 	if r := fc.result(t); !r.Refused || !strings.Contains(r.Error, "read-only") {
 		t.Fatalf("%+v", r)

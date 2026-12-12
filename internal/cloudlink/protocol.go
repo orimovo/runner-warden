@@ -62,18 +62,28 @@ type EnrolResponse struct {
 
 // Report is what the host sends on each interval.
 type Report struct {
-	AutoUpdate string          `json:"auto_update,omitempty"`
-	SentAt     time.Time       `json:"sent_at"`
-	Version    string          `json:"version"`
-	Actions    string          `json:"actions"`  // the host's cap
-	Terminal   bool            `json:"terminal"` // effective permission for terminal.run
-	Status     json.RawMessage `json:"status"`   // GET /v1/status, as is
+	GitHubLogin  string          `json:"github_login,omitempty"`
+	ConfigEditor *ConfigEditor   `json:"config_editor,omitempty"`
+	AutoUpdate   string          `json:"auto_update,omitempty"`
+	SentAt       time.Time       `json:"sent_at"`
+	Version      string          `json:"version"`
+	Actions      string          `json:"actions"`  // the host's cap
+	Terminal     bool            `json:"terminal"` // effective permission for terminal.run
+	Status       json.RawMessage `json:"status"`   // GET /v1/status, as is
 	// Cleanup is the latest dry-run plan, sent when it is new.
 	Cleanup   []core.CleanupHost `json:"cleanup,omitempty"`
 	CleanupAt time.Time          `json:"cleanup_at,omitzero"`
 	// JobLog is the tail of the job the service asked for (log_job), sent
 	// only while cloud.job_logs is on.
 	JobLog *JobLog `json:"job_log,omitempty"`
+}
+
+// ConfigEditor identifies a specific synchronized revision. Never send
+// the raw config, local paths or credentials to Cloud.
+type ConfigEditor struct {
+	Source string            `json:"source"`
+	Commit string            `json:"commit"`
+	Values map[string]string `json:"values"`
 }
 
 // JobLog is a job's console output as far as its host has it: one section
@@ -127,17 +137,18 @@ type JobStep struct {
 	CompletedAt time.Time `json:"completed_at,omitzero"`
 }
 
-// Progress is a running command's state so far, sent before each step and
-// once at the end, so the dashboard can draw a bar. Each send carries all
-// of it: a lost one costs nothing.
+// Progress carries a cleanup snapshot or the short-lived GitHub prompt.
+// The device secret and OAuth token never leave the host.
 type Progress struct {
 	CommandID  string         `json:"command_id"`
-	Done       int            `json:"done"`              // steps finished
-	Total      int            `json:"total"`             // steps in all
-	Bytes      int64          `json:"bytes"`             // the plan's size of the finished steps
-	TotalBytes int64          `json:"total_bytes"`       // the plan's size of every step, as far as known
-	Freed      int64          `json:"freed"`             // measured so far
-	Current    string         `json:"current,omitempty"` // the step running now ("host/id")
+	UserCode   string         `json:"user_code,omitempty"`
+	ExpiresIn  int            `json:"expires_in,omitempty"` // seconds
+	Done       int            `json:"done"`                 // steps finished
+	Total      int            `json:"total"`                // steps in all
+	Bytes      int64          `json:"bytes"`                // the plan's size of the finished steps
+	TotalBytes int64          `json:"total_bytes"`          // the plan's size of every step, as far as known
+	Freed      int64          `json:"freed"`                // measured so far
+	Current    string         `json:"current,omitempty"`    // the step running now ("host/id")
 	Label      string         `json:"label,omitempty"`
 	Lines      []string       `json:"lines,omitempty"` // the current step's commands so far
 	Steps      []ProgressStep `json:"steps,omitempty"` // finished steps, in order

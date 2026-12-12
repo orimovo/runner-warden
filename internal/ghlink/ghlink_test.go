@@ -103,16 +103,39 @@ func TestDeviceFlow(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	dc, err := StartDevice(ctx, nil)
-	if err != nil || dc.UserCode != "ABCD-1234" {
-		t.Fatalf("start: %+v %v", dc, err)
+	prompt := func(userCode string, expiresIn int) error {
+		if userCode != "ABCD-1234" || expiresIn != 60 || polls.Load() != 0 {
+			t.Fatalf("prompt: %q %d after %d polls", userCode, expiresIn, polls.Load())
+		}
+		return nil
 	}
-	tok, err := WaitDevice(ctx, dc)
+	tok, err := DeviceLogin(ctx, prompt)
 	if err != nil || tok != "gho_x" || polls.Load() != 2 {
 		t.Fatalf("wait: %q %v polls %d", tok, err, polls.Load())
 	}
 	denied = true
-	if _, err := WaitDevice(ctx, dc); !errors.Is(err, ErrDenied) {
+	polls.Store(0)
+	if _, err := DeviceLogin(ctx, prompt); !errors.Is(err, ErrDenied) {
 		t.Fatalf("denied: %v", err)
+	}
+}
+
+func TestDeviceLoginFailureDoesNotEchoSecrets(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/login/device/code" {
+			t.Error("polled after failed prompt")
+		}
+		_, _ = w.Write([]byte(`{"device_code":"secret","user_code":"CODE-1234","expires_in":900}`))
+	}))
+	defer srv.Close()
+	old := GitHubURL
+	GitHubURL = srv.URL
+	t.Cleanup(func() { GitHubURL = old })
+	t.Setenv("RUNNER_WARDEN_GITHUB_CLIENT_ID", "cid")
+	token, err := DeviceLogin(t.Context(), func(code string, _ int) error {
+		return errors.New("rejected " + code)
+	})
+	if token != "" || err == nil || strings.Contains(err.Error(), "CODE-1234") {
+		t.Fatalf("prompt failed: %q %v", token, err)
 	}
 }
