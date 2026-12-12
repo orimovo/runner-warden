@@ -196,6 +196,8 @@ The agent refuses (and reports as refused, changing nothing) a command that:
 | `cleanup` | `{"items":["host/id",…],"delete":["name",…]}` | the highest class among the items, from the host's own fresh plan |
 | `mac.cleanup` | `{"host":"kyle-mac"}` (optional) | auto |
 | `config.sync` | | auto |
+| `config.propose` | `source`, `commit` and `changes` | review |
+| `github.login` | | review |
 | `terminal.run` | `{"command":"uname -r"}` | confirm, also requires `cloud.terminal` |
 | `drain` | `{"on":true}` | review |
 | `runner.kill` | `{"runner":"name"}` | review |
@@ -251,6 +253,43 @@ with `ok=false`. Launcher failures and timeouts can omit `output`.
 ```json
 {"command_id":"cmd_…","ok":true,"output":{"text":"6.8.0\n","exit_code":0,"truncated":false}}
 ```
+
+### Draft config pull requests
+
+On safe and all hosts, an up-to-date sync report can include
+`config_editor` with the linked `owner/repo/path@ref`, full commit SHA
+and string values for five keys in TOML table `[limits]`. The
+`config.propose` command echoes that source and commit and passes only
+changed values in `changes`. Supported keys are `memory_budget`,
+`default_job_mem` (positive whole MiB or GiB), `max_runners`, `lanes`
+and `max_parked`.
+
+The host verifies the branch tip, fetches the file at the reviewed SHA,
+checks the full edited config and creates a new branch and draft PR.
+The credential needs write access to contents and pull requests. The
+result contains only `number` and `url`. A moved branch requires a fresh
+sync and review. Normal config sync takes effect after merge.
+
+### GitHub sign-in
+
+Reports advertise `github_login` as `device`, `token_file` or
+`unavailable`. Only `device` supports remote sign-in.
+
+A workspace owner or admin can request `github.login` on the host page.
+The host starts GitHub device authorization and posts the user-facing
+code to `/agent/v1/progress` with `command_id`, `user_code` and `expires_in`
+(seconds). Cloud keeps this code in memory only, visible to the requesting
+admin until expiry or completion. The admin enters it at
+[GitHub](https://github.com/login/device) and approves access for
+`repo` and `read:packages`.
+
+The host polls GitHub directly. The private device code and access token
+never go to Cloud. The host verifies the account, replaces its local
+`github-link.json` (mode 0600), wakes config sync, and returns only
+`{"login":"…"}` as command output. This also changes the linked account
+used for ghcr.io. A config source with its own `token_file` takes
+precedence, so the host rejects this action and directs the admin to
+update that file locally.
 
 ### Results
 

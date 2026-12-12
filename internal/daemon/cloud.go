@@ -3,18 +3,24 @@ package daemon
 import (
 	"context"
 	"errors"
+	"strconv"
 
 	"github.com/orimovo/runner-warden/internal/cloudlink"
+	"github.com/orimovo/runner-warden/internal/config"
 	"github.com/orimovo/runner-warden/internal/configsync"
 	"github.com/orimovo/runner-warden/internal/console"
 	"github.com/orimovo/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/ghlink"
 	gh "github.com/orimovo/runner-warden/internal/github"
 	"github.com/orimovo/runner-warden/internal/hookapi"
 )
 
 // cloudHost lets the Cloud agent use the control API's handlers, and
 // nothing more.
-type cloudHost struct{ h hookapi.Handlers }
+type cloudHost struct {
+	h        hookapi.Handlers
+	instance string
+}
 
 func (c cloudHost) Status(ctx context.Context) (any, error) { return c.h.Status(ctx) }
 
@@ -51,6 +57,27 @@ func (c cloudHost) ConfigSync(ctx context.Context) (any, error) {
 	return st, nil
 }
 
+// GitHubLogin keeps both the OAuth exchange and the token on this host.
+// The same handler as the CLI validates the account, saves it and wakes sync.
+func (c cloudHost) GitHubLogin(ctx context.Context, prompt func(string, int) error) (string, error) {
+	src, err := configsync.LoadSource(c.instance)
+	if err != nil {
+		return "", errors.New("cannot read config-source.toml on this host")
+	}
+	if src != nil && src.TokenFile != "" {
+		return "", errors.New("config sync uses an explicit token_file in config-source.toml. Update that token on the host")
+	}
+	token, err := ghlink.DeviceLogin(ctx, prompt)
+	if err != nil {
+		return "", err
+	}
+	r := c.h.GitHubLink(ctx, hookapi.GitHubLinkRequest{Token: token, Via: ghlink.ViaDevice})
+	if r.Error != "" {
+		return "", errors.New("could not verify or save the GitHub sign-in on this host")
+	}
+	return r.Link.Login, nil
+}
+
 func (c cloudHost) Update(ctx context.Context, version string) (any, error) {
 	r := c.h.Update(ctx, hookapi.UpdateRequest{Version: version})
 	if r.Error != "" {
@@ -59,10 +86,51 @@ func (c cloudHost) Update(ctx context.Context, version string) (any, error) {
 	return r, nil
 }
 
+func (d *Daemon) configTools() (string, *cloudlink.ConfigEditor) {
+	src, err := configsync.LoadSource(d.cfg.Instance)
+	if err != nil {
+		return "unavailable", nil
+	}
+	login := "device"
+	if src != nil && src.TokenFile != "" {
+		login = "token_file"
+	} else if !ghlink.HasOwnSignIn() {
+		login = "unavailable"
+	}
+	if d.sync == nil || src == nil {
+		return login, nil
+	}
+	return login, configEditor(*src, d.sync.Status(), d.cfg.Limits)
+}
+
+func configEditor(src configsync.Source, st configsync.Status, limits config.Limits) *cloudlink.ConfigEditor {
+	if st.Commit == "" || st.Pending != "" || (st.Result != configsync.ResultInSync && st.Result != configsync.ResultApplied) ||
+		src.Repo != st.Repo || src.Path != st.Path || src.Ref != st.Ref {
+		return nil
+	}
+	size := func(v config.Size) string {
+		if v%(1<<30) == 0 {
+			return strconv.FormatInt(int64(v)>>30, 10) + "GiB"
+		}
+		if v%(1<<20) == 0 {
+			return strconv.FormatInt(int64(v)>>20, 10) + "MiB"
+		}
+		return strconv.FormatInt(int64(v), 10) + "B"
+	}
+	return &cloudlink.ConfigEditor{Source: src.String(), Commit: st.Commit, Values: map[string]string{
+		"memory_budget": size(limits.MemoryBudget), "default_job_mem": size(limits.DefaultJobMem),
+		"lanes": strconv.Itoa(limits.Lanes), "max_runners": strconv.Itoa(limits.MaxRunners), "max_parked": strconv.Itoa(limits.MaxParked),
+	}}
+}
+
 // newCloud builds the Cloud agent over the control handlers. It idles
 // until the instance is linked.
 func (d *Daemon) newCloud() *cloudlink.Agent {
-	a := cloudlink.New(d.cfg.Instance, Version, cloudHost{d.controlHandlers()}, d.cfg.CloudActions, d.log.With("component", "cloud"))
+	a := cloudlink.New(d.cfg.Instance, Version, cloudHost{h: d.controlHandlers(), instance: d.cfg.Instance}, d.cfg.CloudActions, d.log.With("component", "cloud"))
+	a.ConfigTools = d.configTools
+	if d.sync != nil {
+		a.Propose = d.sync.Propose
+	}
 	a.UpdateStatus = dailyUpdates.status
 	a.SetAutoUpdate = dailyUpdates.set
 	a.JobLogs = d.cfg.CloudJobLogs

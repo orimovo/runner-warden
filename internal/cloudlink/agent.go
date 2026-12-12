@@ -17,7 +17,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/orimovo/runner-warden/internal/configsync"
 	"github.com/orimovo/runner-warden/internal/core"
+	gh "github.com/orimovo/runner-warden/internal/github"
 )
 
 // Timings.
@@ -37,6 +39,8 @@ var errRevoked = errors.New("runner-warden Cloud no longer accepts this host's l
 // Agent keeps an instance's Cloud link connected. It is created always and
 // idles until the instance is linked.
 type Agent struct {
+	ConfigTools   func() (string, *ConfigEditor)
+	Propose       func(context.Context, configsync.Proposal) (gh.PR, error)
 	UpdateStatus  func(context.Context) string
 	SetAutoUpdate func(context.Context, bool) error
 	Instance      string
@@ -261,6 +265,9 @@ func (a *Agent) report(ctx context.Context, l *Link) (time.Duration, error) {
 	}
 	rep := Report{SentAt: a.now().UTC(), Version: a.Version, Actions: a.capability(), Status: raw}
 	rep.Terminal = a.terminalEnabled(rep.Actions)
+	if a.ConfigTools != nil && allowed(rep.Actions, TierReview) {
+		rep.GitHubLogin, rep.ConfigEditor = a.ConfigTools()
+	}
 	if a.UpdateStatus != nil {
 		rep.AutoUpdate = a.UpdateStatus(ctx)
 	}
@@ -329,12 +336,8 @@ func (a *Agent) pollLoop(ctx context.Context, l *Link) error {
 			a.kick()
 		}
 		for _, c := range resp.Commands {
-			// Progress is best effort: an older service has no such path,
-			// and a lost one is made good by the next or the result.
-			progress := func(p Progress) {
-				if err := a.call(ctx, l, http.MethodPost, PathProgress, p, nil); err != nil {
-					a.Log.Debug("cloud: progress not sent", "id", p.CommandID, "error", err.Error())
-				}
+			progress := func(p Progress) error {
+				return a.call(ctx, l, http.MethodPost, PathProgress, p, nil)
 			}
 			res := a.handle(ctx, l.Key, l.HostID, c, progress)
 			if res == nil {
@@ -352,7 +355,7 @@ func (a *Agent) pollLoop(ctx context.Context, l *Link) error {
 }
 
 // handle verifies and runs one command; nil for a repeat.
-func (a *Agent) handle(ctx context.Context, key, hostID string, c Command, progress func(Progress)) *Result {
+func (a *Agent) handle(ctx context.Context, key, hostID string, c Command, progress func(Progress) error) *Result {
 	now := a.now()
 	a.mu.Lock()
 	for id, exp := range a.seen {

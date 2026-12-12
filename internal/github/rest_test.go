@@ -317,3 +317,16 @@ func TestOrgListsAndDispatch(t *testing.T) {
 		t.Fatal(tok, err)
 	}
 }
+
+func TestDraftFilePRRefusesMovedBase(t *testing.T) {
+	api, s := newSrv(t, map[string]http.HandlerFunc{
+		"GET /repos/o/r/git/commits/tip":    js(map[string]any{"tree": map[string]string{"sha": "original"}}),
+		"POST /repos/o/r/git/trees":         js(map[string]string{"sha": "edited"}),
+		"POST /repos/o/r/git/commits":       js(map[string]string{"sha": "proposal"}),
+		"GET /repos/o/r/git/ref/heads/main": js(map[string]any{"object": map[string]string{"sha": "new-tip"}}),
+	})
+	_, err := api.DraftFilePR(t.Context(), "o", "r", "review", "main", "tip", "title", "body", FileChange{Path: "config.toml", Content: []byte("edited")})
+	if !errors.Is(err, ErrBaseChanged) || s.called("POST /repos/o/r/git/refs") || s.called("POST /repos/o/r/pulls") {
+		t.Fatalf("expected stale base before publishing, got %v", err)
+	}
+}

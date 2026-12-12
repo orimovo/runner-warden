@@ -2,6 +2,7 @@ package gh
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -156,4 +157,47 @@ func (r *REST) ImageTags(ctx context.Context, p Package) ([]string, error) {
 		}
 	}
 	return tags, nil
+}
+
+// BranchSHA resolves only a branch, never a tag or abbreviated commit.
+func (r *REST) BranchSHA(ctx context.Context, owner, repo, branch string) (string, error) {
+	ref, resp, err := r.c.Git.GetRef(ctx, owner, repo, "heads/"+branch)
+	if err != nil {
+		return "", wrap("get branch ref", resp, err)
+	}
+	return ref.GetObject().GetSHA(), nil
+}
+
+// ErrBaseChanged means a proposal lost its expected base before publication.
+var ErrBaseChanged = errors.New("base branch changed")
+
+// DraftFilePR publishes a commit on a new branch. Creating the ref after
+// the commit means even a branch name collision can never update a ref.
+func (r *REST) DraftFilePR(ctx context.Context, owner, repo, head, base, tip, title, body string, file FileChange) (PR, error) {
+	if head == base {
+		return PR{}, fmt.Errorf("proposal branch equals base")
+	}
+	sha, err := r.createCommit(ctx, owner, repo, tip, title, []*github.TreeEntry{{
+		Path: new(file.Path), Mode: new("100644"), Type: new("blob"), Content: new(string(file.Content)),
+	}})
+	if err != nil {
+		return PR{}, err
+	}
+	current, err := r.BranchSHA(ctx, owner, repo, base)
+	if err != nil {
+		return PR{}, err
+	}
+	if current != tip {
+		return PR{}, ErrBaseChanged
+	}
+	if _, resp, err := r.c.Git.CreateRef(ctx, owner, repo, github.CreateRef{Ref: "refs/heads/" + head, SHA: sha}); err != nil {
+		return PR{}, wrap("create proposal branch", resp, err)
+	}
+	p, resp, err := r.c.PullRequests.Create(ctx, owner, repo, github.CreatePullRequest{
+		Title: new(title), Head: head, Base: base, Body: new(body), Draft: new(true),
+	})
+	if err != nil {
+		return PR{}, wrap("create draft pull request", resp, err)
+	}
+	return PR{Number: p.GetNumber(), URL: p.GetHTMLURL(), Created: true}, nil
 }
