@@ -299,6 +299,7 @@ type JobStatus struct {
 	RunID    int64         `json:"run_id"`
 	State    JobState      `json:"state"`
 	Runner   string        `json:"runner,omitempty"`
+	Host     string        `json:"host,omitempty"` // linked host its runner is on; "" for this host or a Windows VM
 	Cost     int64         `json:"cost"`
 	CPU      int64         `json:"cpu_milli,omitempty"`
 	Pinned   int           `json:"pinned_cores,omitempty"`

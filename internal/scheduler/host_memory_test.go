@@ -125,3 +125,31 @@ func TestHostChargeFollowsTheJobTheRunnerTook(t *testing.T) {
 		t.Fatalf("host usage %+v, want 2 runners holding 8 GiB", u)
 	}
 }
+
+func jobInSnapshot(h *harness, id string) (JobStatus, bool) {
+	for _, l := range h.s.Snapshot().Lanes {
+		for _, j := range l.Jobs {
+			if j.JobID == id {
+				return j, true
+			}
+		}
+	}
+	return JobStatus{}, false
+}
+
+func TestSnapshotJobNamesItsHost(t *testing.T) {
+	h := newHarness(t, hostOpts(16*gib, 0))
+	a := h.assign(lane("a", 1), h.job("a", "light"))
+	onHost(t, h, a.JobID, "pc")
+	if j, ok := jobInSnapshot(h, a.JobID); !ok || j.Host != "pc" {
+		t.Fatalf("job on a linked host: %+v %v", j, ok)
+	}
+}
+
+func TestSnapshotLocalJobHasNoHost(t *testing.T) {
+	h := newHarness(t, nil)
+	a := h.assign(lane("a", 1), h.job("a", "light"))
+	if j, ok := jobInSnapshot(h, a.JobID); !ok || j.Host != "" {
+		t.Fatalf("job on this host: %+v %v", j, ok)
+	}
+}
