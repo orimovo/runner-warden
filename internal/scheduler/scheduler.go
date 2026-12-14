@@ -1852,6 +1852,7 @@ func (s *Scheduler) Snapshot() Status {
 			}
 			if r.rr != nil {
 				js.Runner = r.rr.name
+				js.Host = r.rr.host
 			}
 			ls.Jobs = append(ls.Jobs, js)
 		}
