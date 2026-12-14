@@ -214,6 +214,51 @@ A `[[macos.host]]` runs macOS jobs in a tart VM on another Mac, one at a time. W
 | On request | `runner-warden cleanup [host]` lists what can go on every host (this one, linked Linux hosts, Macs, Windows) and lets you pick; on a Mac it is the cleanup below, run now. `runner-warden mac cleanup [host]`, kept for scripts, runs the Mac part: holds the slot, removes abandoned runner dirs, clears the guest's rebuildable caches, trims the tool cache to `tool_cache_target` (pinned tools stay) and prints guest and host free space before and after. `--dry-run` only shows what it would remove; `--wait 30m` waits for a running job instead of refusing |
 | Other VMs | Stopped tart VMs other than `vm`, and cached images, are listed in `status` with their allocated size (clones can share some of it). runner-warden never deletes one on its own, since it can't tell whether a VM is still a template. `runner-warden cleanup` lists each one unticked; tick it and type its name to delete it (without a terminal: `--delete <name>`). It is checked again just before: only a VM still stopped and unused here is deleted |
 
+## Login sessions
+
+Shells, agents and tmux run outside the job slice, so `memory_budget` does not limit them. `[[sessions]]` does, per user, on the daemon's own Linux host:
+
+```toml
+[[sessions]]
+user = "ci-operator"             # not root or a system account
+memory_max = "8GiB"              # RAM for everything this user runs (user-<uid>.slice)
+swap_max = "8GiB"
+protect = ["tmux: server", "/home/ci-operator/.local/share/agent/versions/*"]
+protect_score = -600             # OOM score of the protected processes (-999 to -1)
+
+[[sessions]]
+user = "worker"
+restricted = true                # setup creates it: no sudo, no privileged groups
+authorized_keys = ["ssh-ed25519 AAAA... me@laptop"]
+memory_max = "16GiB"
+swap_max = "16GiB"
+```
+
+To give a total instead, and have it divided:
+
+```toml
+[session_total]                  # everything the listed users have between them
+memory_max = "8GiB"              # two users with no memory_max of their own get 4GiB each
+swap_max = "16GiB"
+```
+
+A user with its own `memory_max` or `swap_max` keeps it, and the others divide what is left. Shares are fixed: an idle user's share is not lent to another, and adding a user shrinks the others at the next start.
+
+| Key | Effect |
+|---|---|
+| `memory_max`, `swap_max` | Past them the kernel kills inside this user's slice only. Unset = unlimited. |
+| `protect` | Globs on a process name or executable path (`*` does not cross `/`). Matches get `protect_score`; every 5s, any other process of the user that has that score, because it inherited it, is reset to 0. |
+| `restricted` | `sudo runner-warden setup` creates the account, and fails if it has sudo rules or is in `sudo`, `docker`, `lxd`, `disk`, the control group or a similar group. |
+| `authorized_keys` | SSH public keys `setup` writes for a restricted user, between marker lines; other lines are kept. Log in with `ssh worker@host` through the host's own SSH server. |
+
+- Only `setup` creates accounts and installs keys, never the running service: after a change, run it again.
+- A cap on a user with `sudo` or `docker` stops accidents, not that user: either one can lift it.
+- Leave room for jobs: the `memory_max` values plus `limits.memory_budget` should fit the host's RAM.
+- If another script sets the same score, list the same processes in `protect` or remove the script, or they undo each other.
+- Removing an entry lifts its limits at the next start. The account and its keys stay: delete them yourself.
+- If the SSH server limits who may log in (`AllowUsers`, `AllowGroups`), add the user there.
+- Older versions reject a config with this section: upgrade every host that reads it first.
+
 ## Sizing jobs
 
 | Situation | Do |

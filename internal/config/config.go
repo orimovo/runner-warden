@@ -131,6 +131,9 @@ type Config struct {
 	Costs     []Cost    `toml:"cost"`
 	Targets   []Target  `toml:"target"`
 	Cloud     Cloud     `toml:"cloud"`
+	Sessions  []Session `toml:"sessions,omitempty"`
+	// SessionTotal is divided equally between the Sessions users.
+	SessionTotal *SessionTotal `toml:"session_total,omitempty"`
 }
 
 // Cloud caps what runner-warden Cloud may ask this host to do, whatever
@@ -205,6 +208,60 @@ type Limits struct {
 	// them: reservations are worst cases, and jobs rarely use all their CPUs
 	// at once. 1 (the default) admits strictly; memory is never overcommitted.
 	CPUOvercommit float64 `toml:"cpu_overcommit"`
+}
+
+// Session limits one user's login sessions (agents, shells, tmux) on the
+// daemon's own Linux host, which run outside the job slice.
+type Session struct {
+	User string `toml:"user"`
+	// Restricted makes `setup` create the account without privileged groups or
+	// sudo, and refuse one that has them.
+	Restricted bool `toml:"restricted,omitempty"`
+	// AuthorizedKeys are SSH public keys `setup` installs for a restricted user.
+	AuthorizedKeys []string `toml:"authorized_keys,omitempty"`
+	MemoryMax      Size     `toml:"memory_max,omitempty"` // user slice MemoryMax; 0 = unlimited
+	SwapMax        Size     `toml:"swap_max,omitempty"`   // user slice MemorySwapMax; 0 = unlimited
+	// Protect are path.Match globs on a process name or executable path.
+	// Matches get ProtectScore; their children have it reset.
+	Protect      []string `toml:"protect,omitempty"`
+	ProtectScore int      `toml:"protect_score,omitempty"`
+}
+
+// SessionTotal is the memory and swap all Sessions users have between them.
+type SessionTotal struct {
+	MemoryMax Size `toml:"memory_max,omitempty"`
+	SwapMax   Size `toml:"swap_max,omitempty"`
+}
+
+// SessionShares is Sessions with the limits in force: a user's own value, or
+// an equal share of what SessionTotal has left after those.
+func (c *Config) SessionShares() []Session {
+	out := slices.Clone(c.Sessions)
+	if c.SessionTotal == nil {
+		return out
+	}
+	share := func(total Size, of func(*Session) *Size) {
+		left, n := total, Size(0)
+		for i := range out {
+			if v := *of(&out[i]); v > 0 {
+				left -= v
+			} else {
+				n++
+			}
+		}
+		if total <= 0 || n == 0 {
+			return
+		}
+		for i := range out {
+			if v := of(&out[i]); *v == 0 {
+				// Never 0, which would mean unlimited.
+				*v = max(left/n, 1)
+			}
+		}
+	}
+	share(c.SessionTotal.MemoryMax, func(s *Session) *Size { return &s.MemoryMax })
+	share(c.SessionTotal.SwapMax, func(s *Session) *Size { return &s.SwapMax })
+	return out
 }
 
 // Linux configures the Docker backend.
@@ -796,6 +853,12 @@ func (c *Config) ApplyDefaults() {
 		c.Linux.OOMScoreAdj = 500
 	}
 
+	for i := range c.Sessions {
+		if c.Sessions[i].ProtectScore == 0 {
+			c.Sessions[i].ProtectScore = -600
+		}
+	}
+
 	def(&c.Windows.Image, "dockurr/windows")
 	def(&c.Windows.SSHUser, "runner")
 	def(&c.Windows.SSHKeyFile, filepath.Join(c.StateDir, "windows", "id_ed25519"))
@@ -960,6 +1023,58 @@ func (c *Config) Validate() error {
 	}
 	if c.Limits.MemoryBudget <= 0 {
 		add("limits.memory_budget is required")
+	}
+	if t := c.SessionTotal; t != nil {
+		if len(c.Sessions) == 0 {
+			add("session_total needs at least one [[sessions]] user")
+		}
+		check := func(key string, total Size, of func(Session) Size) {
+			var own Size
+			shared := false
+			for _, s := range c.Sessions {
+				own += of(s)
+				shared = shared || of(s) == 0
+			}
+			if total < 0 {
+				add("session_total.%s must not be negative", key)
+			} else if total > 0 && (own > total || shared && own == total) {
+				add("session_total.%s is used up by the users' own values", key)
+			}
+		}
+		check("memory_max", t.MemoryMax, func(s Session) Size { return s.MemoryMax })
+		check("swap_max", t.SwapMax, func(s Session) Size { return s.SwapMax })
+	}
+	sessionUsers := map[string]bool{}
+	for i, s := range c.Sessions {
+		if s.User == "" {
+			add("sessions[%d]: user is required", i)
+		}
+		if sessionUsers[s.User] {
+			add("sessions: user %q is listed twice", s.User)
+		}
+		sessionUsers[s.User] = true
+		if s.MemoryMax < 0 || s.SwapMax < 0 {
+			add("sessions[%d]: memory_max and swap_max must not be negative", i)
+		}
+		// -1000 would leave the kernel nothing to kill in a full slice.
+		if s.ProtectScore < -999 || s.ProtectScore > -1 {
+			add("sessions[%d]: protect_score must be between -999 and -1", i)
+		}
+		for _, p := range s.Protect {
+			if _, err := path.Match(p, ""); err != nil {
+				add("sessions[%d]: bad protect pattern %q", i, p)
+			}
+		}
+		if len(s.AuthorizedKeys) > 0 && !s.Restricted {
+			add("sessions[%d]: authorized_keys needs restricted = true", i)
+		}
+		for _, k := range s.AuthorizedKeys {
+			// A bare key: no options, no second line.
+			isKey := strings.HasPrefix(k, "ssh-") || strings.HasPrefix(k, "ecdsa-") || strings.HasPrefix(k, "sk-")
+			if !isKey || strings.ContainsAny(k, "\r\n") {
+				add("sessions[%d]: authorized_keys entries must be single-line public keys", i)
+			}
+		}
 	}
 	if c.Windows.Enabled && len(c.Windows.VMs) > 0 && c.Windows.MaxConcurrent < 1 {
 		add("windows.max_concurrent is required when windows is enabled (number of Windows licences)")

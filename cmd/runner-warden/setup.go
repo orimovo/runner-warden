@@ -349,6 +349,11 @@ func runSetup(cmd *cobra.Command, o setupOpts) error {
 		return fmt.Errorf("slice: %w", err)
 	}
 	fmt.Fprintf(out, "✓ job slice %s (MemoryMax %s)\n", naming.Slice(cfg.Instance), units.BytesSize(float64(cfg.Limits.MemoryBudget)))
+	if runtime.GOOS == "linux" {
+		if err := ensureRestrictedUsers(ctx, out, cfg); err != nil {
+			return err
+		}
+	}
 	enabled, err := daemon.ConfigureAutoUpdate(ctx, o.autoUpdate, cmd.Flags().Changed("auto-update"))
 	if err != nil {
 		return fmt.Errorf("configure built-in updates: %w", err)
@@ -527,6 +532,12 @@ func printPlan(w io.Writer, cfg *config.Config, p *migrate.Plan, o setupOpts) {
 		fmt.Fprintf(w, "  runner image   %s\n", cfg.Linux.RunnerImageSource())
 	}
 	fmt.Fprintf(w, "  memory budget  %s for all jobs (slice hard cap, never throttled)\n", units.BytesSize(float64(cfg.Limits.MemoryBudget)))
+	for _, r := range restrictedSessions(cfg) {
+		fmt.Fprintf(w, "  restricted user %s: created if missing, %d SSH keys may log in as it\n", r.User, len(r.AuthorizedKeys))
+		for _, k := range r.AuthorizedKeys {
+			fmt.Fprintf(w, "                 %s\n", k)
+		}
+	}
 	for _, t := range cfg.Targets {
 		for _, os := range t.OSes() {
 			fmt.Fprintf(w, "  scale sets     %s: %d lanes labelled %s\n", t.Core(), lanes, naming.Label(cfg.Prefix, os))

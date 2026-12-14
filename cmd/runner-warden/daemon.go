@@ -106,6 +106,10 @@ func runDaemon(ctx context.Context, inst string) error {
 	loops := map[string]func(context.Context) error{}
 	var localGC atomic.Pointer[imagegc.Collector] // set by MakeBackends, read by cleanup requests
 	var d *daemon.Daemon
+	if runtime.GOOS == "linux" {
+		guard := sessionGuard(ctx, cfg, log.With("component", "sessions"))
+		loops["sessions"] = func(ctx context.Context) error { guard.Loop(ctx); return ctx.Err() }
+	}
 	syncer := configsync.New(configsync.Options{
 		Instance: cfg.Instance, Current: cfg, Log: log.With("component", "config-sync"),
 		Restart: func(reason string) { d.RequestRestart(reason) },
