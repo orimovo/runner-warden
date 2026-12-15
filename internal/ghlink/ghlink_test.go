@@ -89,7 +89,7 @@ func TestDeviceFlow(t *testing.T) {
 			case polls.Add(1) < 2:
 				_ = json.NewEncoder(w).Encode(map[string]string{"error": "authorization_pending"})
 			default:
-				_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "gho_x", "scope": "repo,read:packages"})
+				_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "gho_x", "refresh_token": "refresh", "expires_in": 28800, "scope": "repo,read:packages"})
 			}
 		}
 	}))
@@ -110,8 +110,8 @@ func TestDeviceFlow(t *testing.T) {
 		return nil
 	}
 	tok, err := DeviceLogin(ctx, prompt)
-	if err != nil || tok != "gho_x" || polls.Load() != 2 {
-		t.Fatalf("wait: %q %v polls %d", tok, err, polls.Load())
+	if err != nil || tok.Token != "gho_x" || tok.RefreshToken != "refresh" || tok.ClientID != "cid" || time.Until(tok.ExpiresAt) < 7*time.Hour || polls.Load() != 2 {
+		t.Fatalf("wait: %v %v polls %d", tok, err, polls.Load())
 	}
 	denied = true
 	polls.Store(0)
@@ -135,7 +135,7 @@ func TestDeviceLoginFailureDoesNotEchoSecrets(t *testing.T) {
 	token, err := DeviceLogin(t.Context(), func(code string, _ int) error {
 		return errors.New("rejected " + code)
 	})
-	if token != "" || err == nil || strings.Contains(err.Error(), "CODE-1234") {
-		t.Fatalf("prompt failed: %q %v", token, err)
+	if token.Token != "" || err == nil || strings.Contains(err.Error(), "CODE-1234") {
+		t.Fatalf("prompt failed: %v %v", token, err)
 	}
 }

@@ -33,6 +33,7 @@ var sourceChoices = []clikit.Item{
 // image comes from GitHub, then stored as the instance's link and used as
 // its token.
 type setupLink struct {
+	renewal           ghlink.Renewal
 	token, via, login string
 	scopes            []string
 }
@@ -48,7 +49,7 @@ func (l *setupLink) browser(ctx context.Context, out io.Writer) (browser, error)
 		if err != nil {
 			return nil, err
 		}
-		rest, err := gh.NewREST(t)
+		rest, err := gh.NewREST(t.Token)
 		if err != nil {
 			return nil, err
 		}
@@ -56,7 +57,8 @@ func (l *setupLink) browser(ctx context.Context, out io.Writer) (browser, error)
 		if err != nil {
 			return nil, fmt.Errorf("GitHub refused the sign-in: %w", err)
 		}
-		l.token, l.via, l.login, l.scopes = t, via, login, scopes
+		l.token, l.via, l.login, l.scopes = t.Token, via, login, scopes
+		l.renewal = t.Renewal
 		fmt.Fprintf(out, "  %s signed in to GitHub as %s\n", ui.Mark("ok"), ui.Bold(login))
 	}
 	rest, err := gh.NewREST(l.token)
@@ -71,7 +73,7 @@ func (l *setupLink) save(out io.Writer, instance string) error {
 	if l.token == "" {
 		return nil
 	}
-	if err := ghlink.Save(instance, ghlink.Link{Login: l.login, Token: l.token, Scopes: l.scopes, Via: l.via, LinkedAt: time.Now()}); err != nil {
+	if err := ghlink.Save(instance, ghlink.Link{Login: l.login, Token: l.token, Renewal: l.renewal, Scopes: l.scopes, Via: l.via, LinkedAt: time.Now()}); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "%s GitHub linked as %s: config and ghcr.io images use it\n", ui.Mark("ok"), l.login)

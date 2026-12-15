@@ -36,7 +36,7 @@ func (d *Daemon) githubLink(ctx context.Context, req hookapi.GitHubLinkRequest) 
 	if via == "" {
 		via = ghlink.ViaDevice
 	}
-	l := ghlink.Link{Login: login, Token: req.Token, Scopes: scopes, Via: via, LinkedAt: time.Now()}
+	l := ghlink.Link{Login: login, Token: req.Token, Renewal: req.Renewal, Scopes: scopes, Via: via, LinkedAt: time.Now()}
 	if err := ghlink.Save(d.cfg.Instance, l); err != nil {
 		return hookapi.GitHubLinkResponse{Error: err.Error()}
 	}

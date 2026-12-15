@@ -71,7 +71,7 @@ func (c cloudHost) GitHubLogin(ctx context.Context, prompt func(string, int) err
 	if err != nil {
 		return "", err
 	}
-	r := c.h.GitHubLink(ctx, hookapi.GitHubLinkRequest{Token: token, Via: ghlink.ViaDevice})
+	r := c.h.GitHubLink(ctx, hookapi.GitHubLinkRequest{Token: token.Token, Renewal: token.Renewal, Via: ghlink.ViaDevice})
 	if r.Error != "" {
 		return "", errors.New("could not verify or save the GitHub sign-in on this host")
 	}

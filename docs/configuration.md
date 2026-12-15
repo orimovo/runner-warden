@@ -523,6 +523,10 @@ The config can live in a GitHub repo, so it is changed by pull request and the h
 
 ### The GitHub link
 
+For device sign-ins, the daemon saves the refresh token on the host and renews the pair ten minutes before expiry. It also checks at startup. If setup copied the same token into the runner token file, the daemon updates that copy and restarts in place to reload it. Separately supplied tokens stay unchanged.
+
+After upgrading from a version that saved only the access token, sign in again once through Cloud or `runner-warden config source` to enable renewal. Repeat this if GitHub revokes or expires the refresh token.
+
 The sign-in is kept on the host in `/etc/runner-warden/<instance>/github-link.json` (root only, never logged or shown) and used for:
 
 | Use | Detail |

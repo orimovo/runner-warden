@@ -22,11 +22,11 @@ import (
 // signIn signs the person in to GitHub for scopes (nil: ghlink.Scopes):
 // runner-warden's own sign-in (a code to enter at GitHub) when this build
 // has one, else the GitHub CLI's.
-func signIn(ctx context.Context, out io.Writer, scopes []string) (token, via string, err error) {
+func signIn(ctx context.Context, out io.Writer, scopes []string) (ghlink.Credentials, string, error) {
 	if ghlink.HasOwnSignIn() {
 		dc, err := ghlink.StartDevice(ctx, scopes)
 		if err != nil {
-			return "", "", err
+			return ghlink.Credentials{}, "", err
 		}
 		fmt.Fprintf(out, "\n  Open %s and enter the code %s\n\n", ui.Bold(dc.VerificationURI), ui.Paint(clikit.Palette.Accent, ui.Bold(dc.UserCode)))
 		sp := clikit.Spin(ui, "waiting for you to approve runner-warden at GitHub")
@@ -38,7 +38,7 @@ func signIn(ctx context.Context, out io.Writer, scopes []string) (token, via str
 	if u := os.Getenv("SUDO_USER"); u != "" && os.Geteuid() == 0 {
 		sudoUser = u
 	}
-	token, err = ghlink.GHLogin(ctx, sudoUser, scopes, func(t string) ([]string, error) {
+	token, err := ghlink.GHLogin(ctx, sudoUser, scopes, func(t string) ([]string, error) {
 		rest, err := gh.NewREST(t)
 		if err != nil {
 			return nil, err
@@ -46,7 +46,7 @@ func signIn(ctx context.Context, out io.Writer, scopes []string) (token, via str
 		_, s, err := rest.Login(ctx)
 		return s, err
 	})
-	return token, ghlink.ViaGH, err
+	return ghlink.Credentials{Token: token}, ghlink.ViaGH, err
 }
 
 // ensureLinked makes sure the service has a GitHub sign-in: an existing one
@@ -68,7 +68,7 @@ func ensureLinked(ctx context.Context, out io.Writer, cl *hookapi.Client) (brows
 	if err != nil {
 		return nil, err
 	}
-	resp, err := cl.GitHubLink(ctx, hookapi.GitHubLinkRequest{Token: token, Via: via})
+	resp, err := cl.GitHubLink(ctx, hookapi.GitHubLinkRequest{Token: token.Token, Renewal: token.Renewal, Via: via})
 	if err != nil {
 		return nil, fmt.Errorf("daemon not reachable: %w", err)
 	}
