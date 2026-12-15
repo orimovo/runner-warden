@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	dockerclient "github.com/docker/docker/client"
 	"github.com/spf13/cobra"
@@ -85,6 +86,10 @@ func runDaemon(ctx context.Context, inst string) error {
 		return err
 	}
 	log := newLogger(cfg.LogLevel)
+	// Renew before constructing runner clients after a long shutdown.
+	if _, _, err := ghlink.Refresh(ctx, cfg.Instance, cfg.GitHub.TokenFile); err != nil {
+		log.Warn("GitHub link renewal failed", "error", err)
+	}
 	token, err := gh.Token(cfg.GitHub.TokenFile)
 	if err != nil {
 		return fmt.Errorf("token: %w", err)
@@ -219,6 +224,26 @@ func runDaemon(ctx context.Context, inst string) error {
 	defer func() { _ = d.Close() }()
 	if runtime.GOOS == "linux" && os.Geteuid() == 0 {
 		loops["auto-update"] = func(ctx context.Context) error { return d.AutoUpdate(ctx, latestTag) }
+	}
+	loops["github-renewal"] = func(ctx context.Context) error {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-ticker.C:
+				renewed, runnerChanged, err := ghlink.Refresh(ctx, cfg.Instance, cfg.GitHub.TokenFile)
+				if err != nil {
+					log.Warn("GitHub link renewal failed", "error", err)
+				}
+				if runnerChanged {
+					d.RequestRestart("GitHub runner token renewed")
+				} else if renewed {
+					syncer.Wake()
+				}
+			}
+		}
 	}
 	return d.Run(ctx)
 }

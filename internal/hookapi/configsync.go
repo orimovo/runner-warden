@@ -67,6 +67,7 @@ const PathGitHubLink = "/v1/github/link"
 
 // GitHubLinkRequest carries a sign-in to store, or Off to remove it.
 type GitHubLinkRequest struct {
+	ghlink.Renewal
 	Token string `json:"token,omitempty"`
 	Via   string `json:"via,omitempty"`
 	Off   bool   `json:"off,omitempty"`

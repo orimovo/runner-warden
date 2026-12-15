@@ -43,6 +43,8 @@ const (
 
 // Link is a stored sign-in.
 type Link struct {
+	PreviousTokenHash string `json:"previous_token_hash,omitempty"`
+	Renewal
 	Login    string    `json:"login"`
 	Token    string    `json:"token"`
 	Scopes   []string  `json:"scopes,omitempty"`
@@ -111,6 +113,12 @@ func Token(instance string) string {
 
 // Save writes the link, readable by root only.
 func Save(instance string, l Link) error {
+	linkMu.Lock()
+	defer linkMu.Unlock()
+	return save(instance, l)
+}
+
+func save(instance string, l Link) error {
 	if l.Token == "" {
 		return errors.New("no token to save")
 	}
@@ -118,7 +126,10 @@ func Save(instance string, l Link) error {
 	if err != nil {
 		return err
 	}
-	p := Path(instance)
+	return writePrivate(Path(instance), b)
+}
+
+func writePrivate(p string, b []byte) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
 		return err
 	}
@@ -143,6 +154,8 @@ func Save(instance string, l Link) error {
 
 // Remove deletes the link; none is not an error.
 func Remove(instance string) error {
+	linkMu.Lock()
+	defer linkMu.Unlock()
 	if err := os.Remove(Path(instance)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}

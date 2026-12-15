@@ -50,6 +50,7 @@ type deviceResp struct {
 	VerificationURI string `json:"verification_uri"`
 	ExpiresIn       int    `json:"expires_in"`
 	Interval        int    `json:"interval"`
+	RefreshToken    string `json:"refresh_token"`
 	AccessToken     string `json:"access_token"`
 	Scope           string `json:"scope"`
 	Error           string `json:"error"`
@@ -107,40 +108,40 @@ func StartDevice(ctx context.Context, scopes []string) (DeviceCode, error) {
 
 // DeviceLogin obtains a token locally. Only the user code and its lifetime
 // are shown remotely. Keep provider errors out of command history and logs.
-func DeviceLogin(ctx context.Context, prompt func(userCode string, expiresIn int) error) (string, error) {
+func DeviceLogin(ctx context.Context, prompt func(userCode string, expiresIn int) error) (Credentials, error) {
 	dc, err := StartDevice(ctx, nil)
 	if err != nil || dc.deviceCode == "" || dc.UserCode == "" || dc.ExpiresIn <= 0 {
-		return "", errors.New("could not start GitHub device sign-in")
+		return Credentials{}, errors.New("could not start GitHub device sign-in")
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(dc.ExpiresIn)*time.Second)
 	defer cancel()
 	if err := prompt(dc.UserCode, dc.ExpiresIn); err != nil {
-		return "", errors.New("could not send the GitHub verification code to Cloud")
+		return Credentials{}, errors.New("could not send the GitHub verification code to Cloud")
 	}
 	token, err := WaitDevice(ctx, dc)
 	switch {
 	case err == nil, errors.Is(err, ErrDenied), errors.Is(err, context.Canceled):
 		return token, err
 	case errors.Is(err, errExpired), errors.Is(err, context.DeadlineExceeded):
-		return "", errExpired
+		return Credentials{}, errExpired
 	default:
-		return "", errors.New("GitHub device sign-in failed")
+		return Credentials{}, errors.New("GitHub device sign-in failed")
 	}
 }
 
 // WaitDevice polls until the person has entered the code (or declined, or
 // it expired) and returns the token.
-func WaitDevice(ctx context.Context, dc DeviceCode) (string, error) {
+func WaitDevice(ctx context.Context, dc DeviceCode) (Credentials, error) {
 	interval := time.Duration(dc.Interval) * time.Second
 	deadline := time.Now().Add(time.Duration(max(dc.ExpiresIn, 60)) * time.Second)
 	for {
 		select {
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return Credentials{}, ctx.Err()
 		case <-time.After(interval):
 		}
 		if time.Now().After(deadline) {
-			return "", errExpired
+			return Credentials{}, errExpired
 		}
 		r, err := post(ctx, "/login/oauth/access_token", url.Values{
 			"client_id":   {clientID()},
@@ -153,18 +154,18 @@ func WaitDevice(ctx context.Context, dc DeviceCode) (string, error) {
 		switch r.Error {
 		case "":
 			if r.AccessToken == "" {
-				return "", errors.New("GitHub sent no token")
+				return Credentials{}, errors.New("GitHub sent no token")
 			}
-			return r.AccessToken, nil
+			return r.credentials(), nil
 		case "authorization_pending":
 		case "slow_down":
 			interval += 5 * time.Second
 		case "access_denied":
-			return "", ErrDenied
+			return Credentials{}, ErrDenied
 		case "expired_token":
-			return "", errExpired
+			return Credentials{}, errExpired
 		default:
-			return "", fmt.Errorf("GitHub sign-in: %s %s", r.Error, r.ErrorDesc)
+			return Credentials{}, fmt.Errorf("GitHub sign-in: %s %s", r.Error, r.ErrorDesc)
 		}
 	}
 }
