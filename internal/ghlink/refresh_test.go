@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	gh "github.com/orimovo/runner-warden/internal/github"
 )
 
 func refreshServer(t *testing.T, handler http.HandlerFunc) {
@@ -58,7 +59,7 @@ func TestRotateDeviceLink(t *testing.T) {
 	if err != nil || got == nil || calls.Load() != 1 || got.Token != "access-new" || got.RefreshToken != "refresh-new" || time.Until(got.ExpiresAt) < 7*time.Hour || !got.LinkedAt.Equal(l.LinkedAt) || got.Login != l.Login || got.ClientID != "issuer" {
 		t.Fatalf("rotation failed: calls=%d error=%v", calls.Load(), err)
 	}
-	if b, err := os.ReadFile(file); err != nil || string(b) != "independent\n" {
+	if b, err := gh.Token(file); err != nil || b != "independent" {
 		t.Fatal("unrelated token changed")
 	}
 	if b, err := json.Marshal(got.Info()); err != nil || strings.Contains(string(b), "refresh") || strings.Contains(string(b), "access-new") {
@@ -68,7 +69,7 @@ func TestRotateDeviceLink(t *testing.T) {
 
 func TestRefreshRetryAndSetupCopy(t *testing.T) {
 	var calls atomic.Int32
-	refreshServer(t, func(w http.ResponseWriter, r *http.Request) {
+	refreshServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		switch calls.Add(1) {
 		case 1:
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -99,7 +100,7 @@ func TestRefreshRetryAndSetupCopy(t *testing.T) {
 	if err != nil || !renewed || !changed || Token("x") != "next" {
 		t.Fatal("expired link did not recover")
 	}
-	if b, err := os.ReadFile(file); err != nil || string(b) != "next\n" {
+	if b, err := gh.Token(file); err != nil || b != "next" {
 		t.Fatal("setup token stale")
 	}
 	if renewed, changed, err = Refresh(t.Context(), "x", file); err != nil || renewed || changed || calls.Load() != 4 {
