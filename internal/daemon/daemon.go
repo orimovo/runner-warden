@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -259,9 +260,9 @@ func New(o Options) (*Daemon, error) {
 			return mem, up
 		}
 		so.VMNamed = d.win.PeekNamed
-		so.RemoteVM = func(l scheduler.LaneKey) bool {
+		so.RemoteVM = func(l scheduler.LaneKey) (string, bool) {
 			vm, _, up := d.win.Peek(l.Target)
-			return up && d.win.IsRemote(vm)
+			return vm, up && d.win.IsRemote(vm)
 		}
 	}
 	var pools []linuxHosts
@@ -278,6 +279,7 @@ func New(o Options) (*Daemon, error) {
 		}
 		so.HostsOnly = map[core.OS]bool{core.MacOS: true}
 	}
+	so.Shared = sharedMachines(c)
 	if len(pools) > 0 {
 		so.HostUp = func(name string) bool {
 			for _, p := range pools {
@@ -884,7 +886,7 @@ func (d *Daemon) restore(ctx context.Context) error {
 		}
 		d.mu.Unlock()
 		restored = append(restored, scheduler.RestoredRunner{Name: r.Name, Lane: lane, Created: r.Created, Job: job, Started: job != nil || busy[r.Name], Host: host,
-			Remote: lane.OS == core.Windows && d.win != nil && d.win.IsRemote(h.BackendID)})
+			Remote: lane.OS == core.Windows && d.win != nil && d.win.IsRemote(h.BackendID), Machine: windowsMachine(lane, h.BackendID)})
 	}
 	if len(restored) > 0 {
 		d.log.Info("adopted runners after restart", "count", len(restored))
@@ -965,4 +967,31 @@ func (d *Daemon) autoCache(spec *core.RunnerSpec, l scheduler.LaneKey, g schedul
 		d.log.Warn("automatic cache unavailable", "scope", scope, "error", err.Error())
 	}
 	return scope
+}
+
+// sharedMachines turns [[shared_machine]] into the scheduler's view: each
+// listed host with its OS and the targets it serves.
+func sharedMachines(c *config.Config) []scheduler.SharedMachine {
+	var out []scheduler.SharedMachine
+	for _, sm := range c.SharedMachines {
+		m := scheduler.SharedMachine{Name: sm.Name, Slots: sm.MaxConcurrent}
+		for _, name := range sm.Hosts {
+			if i := slices.IndexFunc(c.Linux.Hosts, func(h config.LinuxHost) bool { return h.Name == name }); i >= 0 {
+				m.Members = append(m.Members, scheduler.SharedMember{Name: name, OS: core.Linux, Serves: c.Linux.Hosts[i].Serves})
+			} else if i := slices.IndexFunc(c.Windows.Hosts, func(h config.WindowsHost) bool { return h.Name == name }); i >= 0 {
+				m.Members = append(m.Members, scheduler.SharedMember{Name: name, OS: core.Windows, Serves: config.WindowsVM{Targets: c.Windows.Hosts[i].Targets}.Serves})
+			}
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// windowsMachine is the Windows VM or host a restored runner runs on: its
+// backend id on a Windows lane, else "".
+func windowsMachine(lane scheduler.LaneKey, backendID string) string {
+	if lane.OS != core.Windows {
+		return ""
+	}
+	return backendID
 }

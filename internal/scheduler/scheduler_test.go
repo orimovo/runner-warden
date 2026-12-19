@@ -770,7 +770,7 @@ func TestRemoteWindowsJobTakesNoCPU(t *testing.T) {
 		o.CPUBudget, o.DefaultJobCPU = 4000, 2000
 		o.Lanes = append(o.Lanes, win, win2)
 		o.VMCost = func(LaneKey) (int64, bool) { return 0, true }
-		o.RemoteVM = func(LaneKey) bool { return remote }
+		o.RemoteVM = func(LaneKey) (string, bool) { return "pc", remote }
 	})
 	j := h.assign(win, h.job("a", "win"))
 	if _, ok := h.startsFor(j.JobID); !ok {

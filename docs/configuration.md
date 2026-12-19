@@ -153,6 +153,11 @@ ssh_user = "me"                  # an administrator; default windows.ssh_user
 task_logon = "S4U"               # default S4U: runs whether or not anyone is signed in
 max_concurrent = 2               # jobs at once (default 1), each with its own runner install and TEMP
 targets = ["my-org"]
+
+[[shared_machine]]               # one PC behind several host entries (here a Windows host + its WSL distro)
+name = "pc"
+max_concurrent = 4               # jobs at once across its hosts; at least one per host
+hosts = ["pc", "pc-wsl"]         # [[windows.host]] and [[linux.host]] names
 ```
 
 ### Keeping the work folder (`keep_work`)
@@ -207,6 +212,19 @@ A `[[linux.host]]` takes Linux jobs this host cannot fit. It runs the same Docke
 | Per job | Ephemeral JIT runner with its Docker proxy, caches (`[[cache]]` paths, created there) and per-job image (falls back to the default when the host cannot pull it). No job hooks, no persistent containers |
 | Outages | Probed every minute. A host that stops answering takes no new jobs; its runners stay tracked for 15 minutes, then count as gone |
 | WSL | Behind Windows OpenSSH use `exec = "wsl -d <distro> -u root --"`. Install Docker Engine inside the distro (`apt install docker.io`, systemd on in `/etc/wsl.conf`), not Docker Desktop. WSL stops a distro with no session attached: keep one, e.g. a startup task running `wsl.exe -d <distro> -u root -- sleep infinity` |
+
+## Shared machines
+
+A `[[shared_machine]]` divides one PC between the host entries it carries, typically a `[[windows.host]]` and the same PC's WSL `[[linux.host]]`. Without it, each entry is budgeted alone and together they can overload the PC.
+
+| Aspect | Behaviour |
+|---|---|
+| Cap | Its `hosts` run at most `max_concurrent` jobs together. Each host's own `max_concurrent` and `memory_budget` still apply |
+| Waiting | A host's waiting jobs: held jobs of its OS and targets, not `local` or pinned elsewhere. Linux jobs this host has room for now do not count |
+| Next slot | Goes to the host with the most waiting jobs. A tie goes to the Windows host. A host only yields to one that can start a job now, so no slot sits idle |
+| No starvation | A host with waiting jobs and no runner on the PC always keeps one slot. With one OS waiting, it may use the whole PC |
+| Status | `runner-warden status` prints a `shared` line per machine: slots used, then each host's runners and waiting jobs |
+| Limits | Counts runners, not memory: Windows jobs on a host have no memory cost. Already-running jobs are never stopped to rebalance. A Windows job whose next machine is the shared host waits for its share there, even if a stopped local VM could boot for it |
 
 ## macOS hosts
 
