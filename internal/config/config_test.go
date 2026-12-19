@@ -275,6 +275,33 @@ func TestLinuxBuildsAndWindowsPackages(t *testing.T) {
 	}
 }
 
+func TestWindowsDirectPackages(t *testing.T) {
+	base := `prefix="my-ci"` + "\n[limits]\nmemory_budget=\"1GiB\"\n[linux]\nenabled=true\n[windows]\nenabled=true\n[[windows.host]]\nname=\"pc\"\naddress=\"pc\"\ntargets=[\"*\"]\n"
+	sha := strings.Repeat("ab", 32)
+	ok := "[[windows.package]]\nid=\"rustup\"\nurl=\"https://static.rust-lang.org/rustup-init.exe\"\nsha256=\"" + sha + "\"\nargs=\"-y --profile minimal\"\ncheck=\"%USERPROFILE%\\\\.cargo\\\\bin\\\\rustup.exe\"\n"
+	c, err := Load(write(t, base+ok))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := c.Windows.Packages[0]; !p.Direct() || p.SHA256 != sha || p.Check != `%USERPROFILE%\.cargo\bin\rustup.exe` {
+		t.Fatalf("%+v", p)
+	}
+	pkg := func(id, rest string) string { return "[[windows.package]]\nid=\"" + id + "\"\n" + rest }
+	for name, s := range map[string]string{
+		"http":         pkg("a", "url=\"http://x/a.exe\"\nsha256=\""+sha+"\"\ncheck=\"C:\\\\a\"\n"),
+		"short sha":    pkg("a", "url=\"https://x/a.exe\"\nsha256=\"abc\"\ncheck=\"C:\\\\a\"\n"),
+		"no check":     pkg("a", "url=\"https://x/a.exe\"\nsha256=\""+sha+"\"\n"),
+		"override":     pkg("a", "url=\"https://x/a.exe\"\nsha256=\""+sha+"\"\ncheck=\"C:\\\\a\"\noverride=\"/q\"\n"),
+		"sha no url":   pkg("a", "sha256=\""+sha+"\"\n"),
+		"quote args":   pkg("a", "url=\"https://x/a.exe\"\nsha256=\""+sha+"\"\ncheck=\"C:\\\\a\"\nargs=\"'; evil\"\n"),
+		"listed twice": ok + ok,
+	} {
+		if _, err := Load(write(t, base+s)); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+}
+
 func TestMacSetupConfig(t *testing.T) {
 	base := `prefix="my-ci"` + "\n[limits]\nmemory_budget=\"1GiB\"\n[linux]\nenabled=true\n"
 	c, err := Load(write(t, base+"[macos]\nsetup = '''\nbrew install rustup\n'''\n"))

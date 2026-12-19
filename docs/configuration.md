@@ -139,6 +139,13 @@ min_host_free = "20GiB"          # free space the Mac's tart storage needs (defa
 id = "Microsoft.VisualStudio.2022.BuildTools"
 override = "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 
+[[windows.package]]              # without winget: download, check the digest, run the installer
+id = "rustup"                    # a name, for logs
+url = "https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-pc-windows-msvc/rustup-init.exe"
+sha256 = "0dc87b5146cae6cc2f7dd73ba0c44d5937cdbb50b3937d6a5bb3b9a8f303876b"
+args = "-y --default-toolchain none --profile minimal"
+check = "%USERPROFILE%\\.cargo\\bin\\rustup.exe"   # exists once installed; %VARS% are the SSH user's
+
 [[windows.host]]                 # a separate Windows machine, driven over SSH
 name = "pc"
 address = "pc.example.ts.net"    # host or host:port (default 22)
@@ -412,6 +419,7 @@ Declare what jobs need; runner-warden installs it, so new machines need nothing 
 |---|---|---|
 | Linux | `[[linux.build]] name + packages`, used by `[[cost]] image = "<name>"` | Builds `FROM` the default runner image with the apt packages on first use, on this host and on each `[[linux.host]]`. The tag hashes the base and packages, so an edit means a fresh build and an unchanged one is never rebuilt |
 | Windows | `[[windows.package]] id + override` | Installs, with winget, each package a VM or host doesn't list: every 2 minutes for members that are up, and before a job on a member not yet checked. `override` (installer arguments) only applies at first install |
+| Windows, no winget | `[[windows.package]] id + url + sha256 + args + check` | When `check` doesn't exist: downloads `url`, refuses it unless its SHA-256 is `sha256`, and runs it (`.msi` through `msiexec /i … /qn`) with `args`. Exit 0 or 3010 with `check` then present is installed. Use it where winget can't start: winget is a Store app, and an SSH or S4U task session often gets "Access is denied". A `failed <id> <reason>` log line names `download`, `sha256-mismatch`, `cannot-start`, `exit-<code>` or `check-missing` |
 | macOS | `[macos] setup`, a script | Runs it in each host's guest as the guest user (`zsh -l -e`) when the guest has not run this exact script: a new VM, or after an edit. A hash in `~/rw/<instance>/setup.sha` records the last full run, so a failed run is retried at the next job and between jobs. Its output is in `~/rw/<instance>/setup.log`. Jobs get the guest user's login-shell PATH, so what it installs, or puts on PATH in `~/.zprofile`, is found |
 
 ## Automatic caches

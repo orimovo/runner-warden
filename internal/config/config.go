@@ -45,6 +45,7 @@ var (
 	imageRefRe      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]*$`)
 	runnerVersionRe = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+$`)
 	fromLineRe      = regexp.MustCompile(`(?mi)^[ \t]*FROM[ \t]+\S`)
+	sha256Re        = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 )
 
 // dockerfileTrusted refuses a Dockerfile someone other than the user running
@@ -436,9 +437,23 @@ func (l Linux) build(b LinuxBuild) (tag, dockerfile string) {
 // WindowsPackage is software runner-warden keeps installed on every Windows
 // VM and host, through winget.
 type WindowsPackage struct {
-	ID       string `toml:"id"`       // winget package id
+	ID       string `toml:"id"`       // winget package id; with URL, a name for logs
 	Override string `toml:"override"` // installer arguments (winget --override), e.g. VS workloads
+
+	// URL installs without winget, which a non-interactive session often
+	// cannot start: the installer (.exe or .msi) is downloaded, checked
+	// against SHA256 and run with Args, unless Check exists.
+	URL    string `toml:"url"`
+	SHA256 string `toml:"sha256"`
+	Args   string `toml:"args"`
+	// Check is a path that exists once the package is installed; %VARS% are
+	// expanded for the SSH user, e.g. "%USERPROFILE%\\.cargo\\bin\\rustup.exe".
+	Check string `toml:"check"`
 }
+
+// Direct reports whether the package is downloaded rather than installed
+// through winget.
+func (p WindowsPackage) Direct() bool { return p.URL != "" }
 
 // LinuxHost is a Linux machine runner-warden drives over SSH: each operation
 // runs "<exec> <binary> agent" with a JSON request on stdin. The daemon
@@ -1173,12 +1188,37 @@ func (c *Config) Validate() error {
 			}
 		}
 	}
+	pkgIDs := map[string]bool{}
 	for i, p := range c.Windows.Packages {
 		if !shellSafe(p.ID) {
-			add("windows.package[%d]: id must be a winget package id", i)
+			add("windows.package[%d]: id must be a winget package id (or, with url, a name of letters, digits, '.', '-' and '_')", i)
 		}
-		if strings.ContainsAny(p.Override, "'`\n") {
-			add("windows.package %q: override must not contain quotes or newlines", p.ID)
+		if pkgIDs[p.ID] {
+			add("windows.package %q: listed twice", p.ID)
+		}
+		pkgIDs[p.ID] = true
+		for _, f := range []struct{ name, v string }{{"override", p.Override}, {"args", p.Args}, {"check", p.Check}, {"url", p.URL}} {
+			if strings.ContainsAny(f.v, "'`\n\r") {
+				add("windows.package %q: %s must not contain quotes or newlines", p.ID, f.name)
+			}
+		}
+		if !p.Direct() {
+			if p.SHA256 != "" || p.Args != "" || p.Check != "" {
+				add("windows.package %q: sha256, args and check need url", p.ID)
+			}
+			continue
+		}
+		if !strings.HasPrefix(p.URL, "https://") || strings.ContainsAny(p.URL, " \t\"") {
+			add("windows.package %q: url must be https", p.ID)
+		}
+		if !sha256Re.MatchString(p.SHA256) {
+			add("windows.package %q: sha256 must be the installer's 64-hex SHA-256", p.ID)
+		}
+		if p.Check == "" || strings.Contains(p.Check, "\"") {
+			add("windows.package %q: check must name a path that exists once it is installed", p.ID)
+		}
+		if p.Override != "" {
+			add("windows.package %q: override is for winget; use args with url", p.ID)
 		}
 	}
 	if len(c.MacOS.Setup) > maxMacSetup {

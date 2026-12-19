@@ -311,3 +311,19 @@ func TestStartUsesTheHeldSlotsKeptFolder(t *testing.T) {
 		t.Fatalf("the next job in the slot got %s, not the kept %s", got, second)
 	}
 }
+
+func TestDirectPackagesScriptAndKey(t *testing.T) {
+	sha := strings.Repeat("ab", 32)
+	p := config.WindowsPackage{ID: "rustup", URL: "https://example.test/rustup-init.exe", SHA256: sha, Args: "-y", Check: `%USERPROFILE%\.cargo\bin\rustup.exe`}
+	s := packagesScript([]config.WindowsPackage{p})
+	for _, want := range []string{"url = 'https://example.test/rustup-init.exe'", "sha = '" + sha + "'", "check = '%USERPROFILE%\\.cargo\\bin\\rustup.exe'", "if ($p.url) { Install-Direct $p; continue }", "Get-FileHash"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("script lacks %q", want)
+		}
+	}
+	q := p
+	q.SHA256 = strings.Repeat("cd", 32)
+	if packagesKey([]config.WindowsPackage{p}) == packagesKey([]config.WindowsPackage{q}) {
+		t.Fatal("a new digest must re-check the members")
+	}
+}

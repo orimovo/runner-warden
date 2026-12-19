@@ -18,13 +18,14 @@ const packageTimeout = 90 * time.Minute
 func packagesKey(ps []config.WindowsPackage) string {
 	h := sha256.New()
 	for _, p := range ps {
-		fmt.Fprintf(h, "%s\x00%s\x00", p.ID, p.Override)
+		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00", p.ID, p.Override, p.URL, p.SHA256, p.Args, p.Check)
 	}
 	return hex.EncodeToString(h.Sum(nil)[:8])
 }
 
-// packagesScript installs, through winget, each package winget does not
-// list; one line per package: "present <id>", "installed <id>" or
+// packagesScript installs each package that is missing: one with a url by
+// downloading and running its installer once its SHA-256 matches, the rest
+// through winget. One line per package: "present <id>", "installed <id>" or
 // "failed <id> <reason>". It runs winget.exe from its install dir: the
 // "winget" on PATH is a Store app alias, which a non-interactive SSH or task
 // session cannot start ("Access is denied").
@@ -32,7 +33,8 @@ func packagesScript(ps []config.WindowsPackage) string {
 	var b strings.Builder
 	b.WriteString("$ProgressPreference='SilentlyContinue'\n$pkgs = @(\n")
 	for _, p := range ps {
-		fmt.Fprintf(&b, "  @{ id = '%s'; ov = '%s' }\n", p.ID, p.Override)
+		fmt.Fprintf(&b, "  @{ id = '%s'; ov = '%s'; url = '%s'; sha = '%s'; args = '%s'; check = '%s' }\n",
+			p.ID, p.Override, p.URL, p.SHA256, p.Args, p.Check)
 	}
 	b.WriteString(`)
 $wg = Get-ChildItem "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*__8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue |
@@ -44,7 +46,35 @@ function Invoke-Winget([string[]]$a) {
   try { & $wg @a *> $null; if ($null -eq $LASTEXITCODE) { 'no-exit-code' } else { $LASTEXITCODE } }
   catch { 'cannot-start' }
 }
+# A direct package: present when check exists; otherwise download, verify the
+# digest and run the installer. 3010 is success that wants a reboot.
+function Install-Direct($p) {
+  $check = [Environment]::ExpandEnvironmentVariables($p.check)
+  if (Test-Path -LiteralPath $check) { return "present $($p.id)" }
+  $ext = [IO.Path]::GetExtension(([uri]$p.url).AbsolutePath)
+  if ($ext -ne '.msi') { $ext = '.exe' }
+  $f = Join-Path ([IO.Path]::GetTempPath()) ("rw-pkg-" + $p.id + $ext)
+  try {
+    try { Invoke-WebRequest -UseBasicParsing -Uri $p.url -OutFile $f -ErrorAction Stop } catch { return "failed $($p.id) download" }
+    if ((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash -ne $p.sha) { return "failed $($p.id) sha256-mismatch" }
+    try {
+      if ($ext -eq '.msi') {
+        $al = @('/i', '"' + $f + '"', '/qn', '/norestart')
+        if ($p.args) { $al += $p.args }
+        $proc = Start-Process -FilePath msiexec.exe -ArgumentList $al -Wait -PassThru -ErrorAction Stop
+      } elseif ($p.args) {
+        $proc = Start-Process -FilePath $f -ArgumentList $p.args -Wait -PassThru -ErrorAction Stop
+      } else {
+        $proc = Start-Process -FilePath $f -Wait -PassThru -ErrorAction Stop
+      }
+    } catch { return "failed $($p.id) cannot-start" }
+    if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 3010) { return "failed $($p.id) exit-$($proc.ExitCode)" }
+    if (-not (Test-Path -LiteralPath $check)) { return "failed $($p.id) check-missing" }
+    return "installed $($p.id)"
+  } finally { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+}
 foreach ($p in $pkgs) {
+  if ($p.url) { Install-Direct $p; continue }
   if ((Invoke-Winget @('list', '--id', $p.id, '-e', '--accept-source-agreements', '--disable-interactivity')) -eq 0) { "present $($p.id)"; continue }
   $a = @('install', '--id', $p.id, '-e', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
   if ($p.ov) { $a += @('--override', $p.ov) }
