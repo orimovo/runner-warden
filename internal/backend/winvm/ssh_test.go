@@ -82,3 +82,22 @@ func TestTOFU(t *testing.T) {
 		t.Fatalf("other host: %v", err)
 	}
 }
+
+func TestShellUnavailableFallsBackFromStorePwsh(t *testing.T) {
+	storeAlias := "Program 'pwsh.exe' failed to run: An error occurred trying to start process. Access is denied.\r\n" +
+		"At line:1 char:1\r\n+ pwsh -NoProfile -NonInteractive -EncodedCommand JABQ ...\r\n" +
+		"    + CategoryInfo          : ResourceUnavailable: (:) [], ApplicationFailedException"
+	for name, c := range map[string]struct {
+		out  string
+		want bool
+	}{
+		"missing":      {"'pwsh' is not recognized as an internal or external command", true},
+		"store alias":  {storeAlias, true},
+		"script error": {"guest script failed: python.exe failed to run", false},
+		"ok":           {"runner=current", false},
+	} {
+		if got := shellUnavailable(c.out); got != c.want {
+			t.Errorf("%s: got %v", name, got)
+		}
+	}
+}
