@@ -339,6 +339,7 @@ func newMacHosts(cfg *config.Config, hostID string, log *slog.Logger) (*hostpool
 		hosts = append(hosts, tartvm.New(tartvm.Config{
 			Name: h.Name, VM: h.VM, Tart: h.Tart, GuestUID: h.GuestUID,
 			Instance: cfg.Instance, Prefix: cfg.Prefix, HostID: hostID, RunnerVersion: cfg.MacOS.RunnerVersion,
+			Setup: cfg.MacOS.Setup,
 			Cmd: winvm.NewSSHCommander(winvm.SSHConfig{
 				Addr: h.SSHAddr(), User: h.SSHUser, Signer: signer,
 				KnownHosts: filepath.Join(cfg.StateDir, "macos", h.Name, "known_hosts"),

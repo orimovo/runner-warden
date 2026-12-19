@@ -577,7 +577,18 @@ type MacOS struct {
 	SSHKeyFile    string    `toml:"ssh_key_file"`   // default windows.ssh_key_file
 	RunnerVersion string    `toml:"runner_version"` // default: latest actions/runner release
 	Hosts         []MacHost `toml:"host"`
+	// Setup is a script run in each host's guest as its user, with zsh as a
+	// login shell and -e, whenever the guest has not run this exact script
+	// (a new VM, or an edited script). Write it to be safe to run again.
+	Setup string `toml:"setup"`
 }
+
+// MacSetupEnd ends the heredoc that carries macos.setup into the guest; the
+// script must not hold it as a line of its own.
+const MacSetupEnd = "RW_MACOS_SETUP_END"
+
+// maxMacSetup bounds macos.setup.
+const maxMacSetup = 64 << 10
 
 // MacHost is a Mac runner-warden drives over SSH. Its tart VM stays running
 // (keep it up with a launchd agent); each job gets a fresh JIT runner inside
@@ -1168,6 +1179,14 @@ func (c *Config) Validate() error {
 		}
 		if strings.ContainsAny(p.Override, "'`\n") {
 			add("windows.package %q: override must not contain quotes or newlines", p.ID)
+		}
+	}
+	if len(c.MacOS.Setup) > maxMacSetup {
+		add("macos.setup: at most %d bytes", maxMacSetup)
+	}
+	for _, l := range strings.Split(c.MacOS.Setup, "\n") {
+		if strings.TrimSpace(l) == MacSetupEnd {
+			add("macos.setup: must not hold a line %s", MacSetupEnd)
 		}
 	}
 	for i, h := range c.MacOS.Hosts {

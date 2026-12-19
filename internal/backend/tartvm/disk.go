@@ -179,6 +179,9 @@ func (h *Host) periodic(ctx context.Context) {
 	h.reconcile(ctx)
 	if h.idle() {
 		h.idleCleanup(ctx, false, false)
+		if err := h.ensureSetup(ctx); err != nil {
+			h.log.Warn("mac guest setup failed", "host", h.cfg.Name, "error", err.Error())
+		}
 	}
 	if reason := h.lowSpace(h.measureFree(ctx)); reason != "" && h.idle() {
 		h.idleCleanup(ctx, true, true)
