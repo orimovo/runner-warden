@@ -33,6 +33,7 @@ import (
 
 	"github.com/orimovo/runner-warden/internal/config"
 	"github.com/orimovo/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/toolchain"
 )
 
 // EnvVM selects the VM in RunnerSpec.Env.
@@ -125,6 +126,8 @@ type Pool struct {
 	stopping   map[string]bool   // VMs being stopped: Pick keeps away
 	pkgDone    map[string]string // vm -> packagesKey last ensured
 	pkgMu      sync.Mutex        // one EnsurePackages at a time
+	rust       toolchain.Machines
+	rustPruned map[string]time.Time // vm -> last toolchain prune
 	lastActive map[string]time.Time
 	runners    map[string]*runnerRec
 	// held are job slots promised to runners that have not started yet: the

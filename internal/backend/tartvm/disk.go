@@ -299,6 +299,7 @@ func (h *Host) idleCleanup(ctx context.Context, force, rescan bool) {
 	vms := h.vmsAt.IsZero() || h.cfg.Now().Sub(h.vmsAt) >= scanEvery
 	h.stateMu.Unlock()
 	if scan {
+		h.pruneRust(ctx)
 		h.trimTools(ctx, force)
 	}
 	if vms {
@@ -670,6 +671,9 @@ func (h *Host) CleanupNow(ctx context.Context, dry bool, wait time.Duration) cor
 				h.log.Info("mac guest caches cleared on request", "host", h.cfg.Name, "detail", s)
 			}
 		}
+	}
+	if !dry {
+		h.pruneRust(ctx)
 	}
 	tools, err := h.trimToolsDry(ctx, true, dry)
 	if err != nil && r.Error == "" {

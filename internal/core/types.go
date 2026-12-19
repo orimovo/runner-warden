@@ -91,6 +91,17 @@ type RunnerSpec struct {
 	// in .github/runner-warden.yml); nil when they could not be read, which
 	// leaves the repo's earlier pins in place.
 	KeepTools *ToolPins
+	// Rust is the toolchain the job's repo pins, which Windows and macOS
+	// backends install on the machine before the runner starts; nil when it
+	// pins none. (Linux pre-installs into the scope's cache instead.)
+	Rust *RustPin
+}
+
+// RustPin is a validated rust-toolchain.toml, ready to install.
+type RustPin struct {
+	Channel string
+	Key     string   // names this exact install: the marker file
+	Args    []string // rustup's arguments
 }
 
 // ToolPins are one repo's keep_tools.
