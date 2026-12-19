@@ -509,13 +509,21 @@ func (d *Daemon) trimAutoCaches(ctx context.Context) {
 	}
 	var all []autocache.Usage
 	base := AutoCacheDir(d.cfg.Instance)
+	busy := map[string]bool{}
+	for _, s := range inUse[""] {
+		busy[s] = true
+	}
+	// Unused toolchains and rustup scratch go before sizes are judged.
+	pruned, perr := autocache.PruneRustupAll(base, busy, autocache.RustupKeep, time.Now())
+	for scope, names := range pruned {
+		d.log.Info("unused rust toolchains removed", "scope", scope, "toolchains", names)
+	}
+	if perr != nil {
+		d.log.Warn("rust toolchain prune failed", "error", perr.Error())
+	}
 	if us, err := autocache.Scan(base); err != nil {
 		d.log.Warn("automatic cache scan failed", "error", err.Error())
 	} else {
-		busy := map[string]bool{}
-		for _, s := range inUse[""] {
-			busy[s] = true
-		}
 		gone, err := autocache.Evict(base, us, limit, busy)
 		report("", gone, err)
 		all = append(all, slices.DeleteFunc(us, func(u autocache.Usage) bool {

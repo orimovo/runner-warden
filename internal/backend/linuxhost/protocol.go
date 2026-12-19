@@ -11,6 +11,7 @@ import (
 	"github.com/orimovo/runner-warden/internal/config"
 	"github.com/orimovo/runner-warden/internal/console"
 	"github.com/orimovo/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/toolchain"
 )
 
 // Operations an agent serves.
@@ -26,6 +27,7 @@ const (
 	OpCaches  = "caches"  // measure the automatic caches, trim them to CacheMax
 	OpDiskGC  = "diskgc"  // plan or run an image and build cache pass on the host's Docker
 	OpConsole = "console" // the tail of a runner's job console pages (cloud.job_logs)
+	OpRustup  = "rustup"  // install a repo's pinned Rust toolchain into an automatic cache
 )
 
 // DiskGC is an OpDiskGC request: a dry run plans; a run removes the picked
@@ -85,6 +87,8 @@ type Request struct {
 	CacheInUse []string `json:"cache_in_use,omitempty"`
 	// OpDiskGC.
 	GC *DiskGC `json:"gc,omitempty"`
+	// OpRustup.
+	Rust *toolchain.RustInstall `json:"rust,omitempty"`
 }
 
 // Response is the agent's answer, written as JSON on stdout.
@@ -98,5 +102,6 @@ type Response struct {
 	Removed []autocache.Usage `json:"removed,omitempty"`
 	GC      *DiskGCResult     `json:"gc,omitempty"`
 	Console []console.File    `json:"console,omitempty"`
+	Rust    string            `json:"rust,omitempty"` // OpRustup: a toolchain.Outcome
 	Error   string            `json:"error,omitempty"`
 }

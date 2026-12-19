@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	dockerclient "github.com/docker/docker/client"
 	"github.com/spf13/cobra"
@@ -120,6 +121,14 @@ func runAgent(cmd *cobra.Command, req linuxhost.Request) linuxhost.Response {
 			}
 		}
 	}
+	if req.Op == linuxhost.OpRustup && req.Rust != nil {
+		// Only this instance's automatic caches may be written.
+		d := filepath.Clean(req.Rust.Dir)
+		if !strings.HasPrefix(d, daemon.AutoCacheDir(a.Instance)+"/") || strings.Contains(req.Rust.Dir, "..") {
+			return fail(errors.New("rustup: not an automatic cache dir"))
+		}
+		req.Rust.Dir = d
+	}
 	return linuxhost.Dispatch(cmd.Context(), b, req, version)
 }
 
@@ -127,14 +136,16 @@ func runAgent(cmd *cobra.Command, req linuxhost.Request) linuxhost.Response {
 func agentCaches(req linuxhost.Request) linuxhost.Response {
 	resp := linuxhost.Response{Version: version}
 	base := daemon.AutoCacheDir(req.Config.Instance)
+	inUse := map[string]bool{}
+	for _, s := range req.CacheInUse {
+		inUse[s] = true
+	}
+	// Unused toolchains go first, so the sizes below are what is left.
+	_, _ = autocache.PruneRustupAll(base, inUse, autocache.RustupKeep, time.Now())
 	us, err := autocache.Scan(base)
 	if err != nil {
 		resp.Error = err.Error()
 		return resp
-	}
-	inUse := map[string]bool{}
-	for _, s := range req.CacheInUse {
-		inUse[s] = true
 	}
 	if req.CacheMax > 0 {
 		gone, err := autocache.Evict(base, us, req.CacheMax, inUse)

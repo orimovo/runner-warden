@@ -6,6 +6,7 @@ import (
 	"runtime"
 
 	"github.com/orimovo/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/toolchain"
 )
 
 // AgentBackend is what an agent drives on its host (the Docker backend).
@@ -72,6 +73,19 @@ func dispatch(ctx context.Context, b AgentBackend, req Request, resp *Response) 
 	case OpList:
 		hs, err := b.List(ctx)
 		resp.Handles = hs
+		return err
+	case OpRustup:
+		if req.Rust == nil {
+			return errors.New("rustup: no request")
+		}
+		ri, ok := b.(interface {
+			PreinstallRust(context.Context, toolchain.RustInstall) (toolchain.Outcome, error)
+		})
+		if !ok {
+			return errors.New("rustup: this agent cannot install toolchains")
+		}
+		out, err := ri.PreinstallRust(ctx, *req.Rust)
+		resp.Rust = string(out)
 		return err
 	case OpAdopt:
 		if req.Handle == nil {
