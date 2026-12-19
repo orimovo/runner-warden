@@ -25,7 +25,9 @@ func packagesKey(ps []config.WindowsPackage) string {
 
 // packagesScript installs, through winget, each package winget does not
 // list; one line per package: "present <id>", "installed <id>" or
-// "failed <id> <code>".
+// "failed <id> <reason>". It runs winget.exe from its install dir: the
+// "winget" on PATH is a Store app alias, which a non-interactive SSH or task
+// session cannot start ("Access is denied").
 func packagesScript(ps []config.WindowsPackage) string {
 	var b strings.Builder
 	b.WriteString("$ProgressPreference='SilentlyContinue'\n$pkgs = @(\n")
@@ -33,14 +35,22 @@ func packagesScript(ps []config.WindowsPackage) string {
 		fmt.Fprintf(&b, "  @{ id = '%s'; ov = '%s' }\n", p.ID, p.Override)
 	}
 	b.WriteString(`)
+$wg = Get-ChildItem "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*__8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue |
+  Sort-Object { try { [version](($_.Directory.Name -split '_')[1]) } catch { [version]'0.0' } } -Descending |
+  Select-Object -First 1 -ExpandProperty FullName
+if (-not $wg) { $wg = 'winget' }
+function Invoke-Winget([string[]]$a) {
+  $ErrorActionPreference = 'Stop'
+  try { & $wg @a *> $null; if ($null -eq $LASTEXITCODE) { 'no-exit-code' } else { $LASTEXITCODE } }
+  catch { 'cannot-start' }
+}
 foreach ($p in $pkgs) {
-  winget list --id $p.id -e --accept-source-agreements --disable-interactivity *> $null
-  if ($LASTEXITCODE -eq 0) { "present $($p.id)"; continue }
+  if ((Invoke-Winget @('list', '--id', $p.id, '-e', '--accept-source-agreements', '--disable-interactivity')) -eq 0) { "present $($p.id)"; continue }
   $a = @('install', '--id', $p.id, '-e', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
   if ($p.ov) { $a += @('--override', $p.ov) }
-  & winget @a *> $null
+  $rc = Invoke-Winget $a
   # 0x8A15002B: already installed (winget did not list it).
-  if ($LASTEXITCODE -eq 0 -or $LASTEXITCODE -eq -1978335189) { "installed $($p.id)" } else { "failed $($p.id) $LASTEXITCODE" }
+  if ($rc -eq 0 -or $rc -eq -1978335189) { "installed $($p.id)" } else { "failed $($p.id) $rc" }
 }
 `)
 	return b.String()
