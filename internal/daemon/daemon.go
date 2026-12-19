@@ -55,6 +55,8 @@ type Daemon struct {
 	sets     []*gh.ScaleSets // one per lane index: a ScaleSets keeps one set per key
 	rest     githubAPI
 	confs    repoConfs
+	rust     rustConfs
+	rustMemo sync.Map // finished remote pre-installs
 	backends map[core.OS]core.Backend
 	win      WindowsPool // nil unless windows is enabled
 	sched    *scheduler.Scheduler
@@ -588,6 +590,9 @@ func (d *Daemon) StartRunner(ctx context.Context, l scheduler.LaneKey, g schedul
 				}
 			}
 		}
+	}
+	if l.OS == core.Linux {
+		d.preinstallRust(ctx, l, g, scope, spec.Image)
 	}
 	var vm string
 	if l.OS == core.Windows {

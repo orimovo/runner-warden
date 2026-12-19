@@ -432,6 +432,7 @@ Every Linux runner gets its scope's cache dir (`/var/cache/runner-warden/<instan
 | `NUGET_PACKAGES`, `npm_config_cache`, `YARN_CACHE_FOLDER`, `PIP_CACHE_DIR` | Package downloads |
 | `GOMODCACHE`, `GOCACHE` | Go modules and build cache |
 | `GRADLE_USER_HOME`, `PUB_CACHE`, `TF_PLUGIN_CACHE_DIR` | Gradle, pub and Terraform providers |
+| `RUSTUP_HOME` | Rust toolchains (see below) |
 | `RW_CACHE_DIR` | The cache root: lets a workflow see it has a warm local cache |
 
 | Aspect | Behaviour |
@@ -441,6 +442,7 @@ Every Linux runner gets its scope's cache dir (`/var/cache/runner-warden/<instan
 | Hot path | Each scope records its last use. Every 30 minutes each machine's caches are measured (`status` shows a CACHES table) and the least recently used scopes not in use are removed until that machine's fit `max_size` |
 | Linux hosts | Same dirs (created for the runner user), measured and trimmed through the agent |
 | Windows, macOS | Their tool cache and the guest user's home already persist; on a Mac, `tool_cache_max` bounds the tool cache (see macOS hosts) |
+| Rust | The repo's own `rust-toolchain.toml` (or `rust-toolchain`) is the pin. Before the runner starts, the daemon installs it once per scope with the job's image (`rustup toolchain install`, one at a time, so parallel jobs don't collide); warm jobs find it already there. Toolchains unused for 14 days are removed, and the scope still obeys `max_size`. The image needs `rustup`, e.g. a `[[linux.build]]` with `packages = ["rustup"]`; without it, or on any failure, the job installs the toolchain itself. A `[[cache]]` on `RUSTUP_HOME` turns this off |
 | With `actions/cache` | Still downloads on a hit. Skip it when the local cache is there (below) |
 
 Skipping `actions/cache` where runner-warden keeps the cache (a job's own `env:` setting the same variable hides runner-warden's, so read `RW_CACHE_DIR`):

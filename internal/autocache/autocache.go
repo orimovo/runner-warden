@@ -40,6 +40,10 @@ var vars = map[string]string{
 	"GRADLE_USER_HOME":     "gradle",
 	"PUB_CACHE":            "pub",
 	"TF_PLUGIN_CACHE_DIR":  "terraform",
+	// rustup's toolchains. CARGO_HOME stays in the image: it holds the
+	// rustup and cargo proxies on PATH. The daemon installs the repo's
+	// pinned toolchain here before the job (see toolchain.EnsureRust).
+	"RUSTUP_HOME": "rustup",
 }
 
 // Scope is the cache a job uses: "owner" or "owner/repo".

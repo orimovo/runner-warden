@@ -17,6 +17,7 @@ import (
 	"github.com/orimovo/runner-warden/internal/autocache"
 	"github.com/orimovo/runner-warden/internal/console"
 	"github.com/orimovo/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/toolchain"
 )
 
 // HostEnv in a RunnerSpec's Env names the remote host to start it on. The
@@ -401,6 +402,28 @@ func (p *Pool) TrimCaches(ctx context.Context, host string, limit int64, inUse [
 	}
 	kept, removed, err = t.TrimCaches(ctx, limit, inUse)
 	return kept, removed, true, err
+}
+
+// rustInstaller is a backend or member that can install a Rust toolchain
+// into an automatic cache on its machine.
+type rustInstaller interface {
+	PreinstallRust(ctx context.Context, r toolchain.RustInstall) (toolchain.Outcome, error)
+}
+
+// PreinstallRust installs a toolchain on host ("" = this machine); ok is
+// false when that machine cannot (not supported, or down).
+func (p *Pool) PreinstallRust(ctx context.Context, host string, r toolchain.RustInstall) (out toolchain.Outcome, ok bool, err error) {
+	var t rustInstaller
+	if host == "" {
+		t, _ = p.local.(rustInstaller)
+	} else if h := p.hosts[host]; h != nil && h.Up() {
+		t, _ = h.(rustInstaller)
+	}
+	if t == nil {
+		return "", false, nil
+	}
+	out, err = t.PreinstallRust(ctx, r)
+	return out, true, err
 }
 
 // Persistent reports this machine's persistent containers (they count

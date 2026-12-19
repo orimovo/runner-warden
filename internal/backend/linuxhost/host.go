@@ -20,6 +20,7 @@ import (
 	"github.com/orimovo/runner-warden/internal/autocache"
 	"github.com/orimovo/runner-warden/internal/console"
 	"github.com/orimovo/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/toolchain"
 )
 
 // Commander runs a command line on the host with stdin (an SSH session).
@@ -239,6 +240,12 @@ func (h *Host) List(ctx context.Context) ([]core.Handle, error) {
 func (h *Host) TrimCaches(ctx context.Context, limit int64, inUse []string) ([]autocache.Usage, []autocache.Usage, error) {
 	resp, err := h.call(ctx, Request{Op: OpCaches, CacheMax: limit, CacheInUse: inUse})
 	return resp.Caches, resp.Removed, err
+}
+
+// PreinstallRust installs a toolchain into an automatic cache on the host.
+func (h *Host) PreinstallRust(ctx context.Context, r toolchain.RustInstall) (toolchain.Outcome, error) {
+	resp, err := h.call(ctx, Request{Op: OpRustup, Rust: &r})
+	return toolchain.Outcome(resp.Rust), err
 }
 
 // Adopt re-checks an adopted runner's Docker proxy.
