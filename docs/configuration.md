@@ -113,6 +113,12 @@ targets = ["my-org"]
 
 [macos]                          # macOS jobs, in tart VMs on separate Macs
 enabled = true
+# Run in each guest as its user (zsh login shell, -e) until it has run this
+# exact script: on a new VM and after each edit. Keep it safe to run again.
+setup = '''
+brew list rustup >/dev/null 2>&1 || brew install rustup
+grep -q opt/rustup/bin ~/.zprofile || echo 'export PATH="/opt/homebrew/opt/rustup/bin:$PATH"' >> ~/.zprofile
+'''
 
 [[macos.host]]
 name = "mac"
@@ -406,6 +412,7 @@ Declare what jobs need; runner-warden installs it, so new machines need nothing 
 |---|---|---|
 | Linux | `[[linux.build]] name + packages`, used by `[[cost]] image = "<name>"` | Builds `FROM` the default runner image with the apt packages on first use, on this host and on each `[[linux.host]]`. The tag hashes the base and packages, so an edit means a fresh build and an unchanged one is never rebuilt |
 | Windows | `[[windows.package]] id + override` | Installs, with winget, each package a VM or host doesn't list: every 2 minutes for members that are up, and before a job on a member not yet checked. `override` (installer arguments) only applies at first install |
+| macOS | `[macos] setup`, a script | Runs it in each host's guest as the guest user (`zsh -l -e`) when the guest has not run this exact script: a new VM, or after an edit. A hash in `~/rw/<instance>/setup.sha` records the last full run, so a failed run is retried at the next job and between jobs. Its output is in `~/rw/<instance>/setup.log`. Jobs get the guest user's login-shell PATH, so what it installs, or puts on PATH in `~/.zprofile`, is found |
 
 ## Automatic caches
 

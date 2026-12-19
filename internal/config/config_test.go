@@ -275,6 +275,22 @@ func TestLinuxBuildsAndWindowsPackages(t *testing.T) {
 	}
 }
 
+func TestMacSetupConfig(t *testing.T) {
+	base := `prefix="my-ci"` + "\n[limits]\nmemory_budget=\"1GiB\"\n[linux]\nenabled=true\n"
+	c, err := Load(write(t, base+"[macos]\nsetup = '''\nbrew install rustup\n'''\n"))
+	if err != nil || c.MacOS.Setup != "brew install rustup\n" {
+		t.Fatalf("%q %v", c.MacOS.Setup, err)
+	}
+	for name, s := range map[string]string{
+		"end line": "[macos]\nsetup = '''\necho hi\n  " + MacSetupEnd + "\nrm -rf ~\n'''\n",
+		"too big":  "[macos]\nsetup = \"" + strings.Repeat("x", maxMacSetup+1) + "\"\n",
+	} {
+		if _, err := Load(write(t, base+s)); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+}
+
 func TestAutoCacheConfig(t *testing.T) {
 	base := `prefix="my-ci"` + "\n[limits]\nmemory_budget=\"1GiB\"\n[linux]\nenabled=true\n"
 	c, err := Load(write(t, base))

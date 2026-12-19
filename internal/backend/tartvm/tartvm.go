@@ -56,6 +56,9 @@ type Config struct {
 	// Disk keeps the guest's tool cache in budget and checks free space;
 	// the zero value keeps every tool and checks nothing.
 	Disk DiskPolicy
+	// Setup is macos.setup: run in the guest before its next job whenever
+	// the guest has not run this exact script.
+	Setup string
 }
 
 // Host drives one Mac's VM. It is up once the guest answered and holds a
@@ -297,11 +300,16 @@ func (h *Host) Start(ctx context.Context, spec core.RunnerSpec) (core.Handle, er
 	if err := h.admit(ctx); err != nil {
 		return core.Handle{}, err
 	}
+	// The job may need what it installs: a failure is logged and retried at
+	// the next job, as windows.package is.
+	if err := h.ensureSetup(ctx); err != nil {
+		h.log.Warn("mac guest setup failed before a job", "host", h.cfg.Name, "error", err.Error())
+	}
 	esc := strings.ReplaceAll(runCmd, "$", `\$`) // the heredoc expands only $D
 	script := strings.Replace(pruneScript, "PRUNE_KB", strconv.Itoa(pruneBelowKB), 1) + h.pinScript(spec.KeepTools) + `set -e
 D=` + h.dir(spec.Name) + `
 TOOLS=` + h.tools() + `
-mkdir -p "$(dirname "$D")" "$TOOLS" && rm -rf "$D"
+` + jobPathScript + `mkdir -p "$(dirname "$D")" "$TOOLS" && rm -rf "$D"
 cp -Rc ` + h.template() + ` "$D" 2>/dev/null || cp -R ` + h.template() + ` "$D"
 umask 077
 printf '%s' '` + spec.JITConfig + `' > "$D/.jit"
@@ -314,6 +322,7 @@ cat > "$D/job.plist" <<PLIST
 <key>EnvironmentVariables</key><dict>
 <key>RUNNER_TOOL_CACHE</key><string>$TOOLS</string>
 <key>AGENT_TOOLSDIRECTORY</key><string>$TOOLS</string>
+<key>PATH</key><string>$JOBPATH</string>
 </dict>
 <key>ProgramArguments</key><array><string>/bin/sh</string><string>-c</string><string>` + esc + `</string><string>$D</string></array>
 <key>StandardOutPath</key><string>$D/runner.log</string>
