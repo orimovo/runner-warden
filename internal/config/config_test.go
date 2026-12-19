@@ -351,3 +351,31 @@ func TestVolumeGCIsOptIn(t *testing.T) {
 		t.Fatalf("volume gc parsed: %+v", c.VolumeGC)
 	}
 }
+
+func TestSharedMachine(t *testing.T) {
+	base := `prefix="my-ci"` + "\n[limits]\nmemory_budget=\"1GiB\"\n[linux]\nenabled=true\n[windows]\nenabled=true\n" +
+		"[[windows.host]]\nname=\"pc\"\naddress=\"pc.tail\"\ntargets=[\"*\"]\nmax_concurrent=4\n" +
+		"[[linux.host]]\nname=\"pc-wsl\"\naddress=\"pc.tail\"\ntargets=[\"*\"]\nmemory_budget=\"13GiB\"\n" +
+		"[[linux.host]]\nname=\"other\"\naddress=\"other\"\ntargets=[\"*\"]\n"
+	c, err := Load(write(t, base+"[[shared_machine]]\nname=\"pc\"\nmax_concurrent=4\nhosts=[\"pc\",\"pc-wsl\"]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := c.SharedMachines; len(m) != 1 || m[0].MaxConcurrent != 4 || len(m[0].Hosts) != 2 {
+		t.Fatalf("%+v", m)
+	}
+	for name, s := range map[string]string{
+		"one host":     "[[shared_machine]]\nname=\"pc\"\nmax_concurrent=4\nhosts=[\"pc\"]\n",
+		"unknown host": "[[shared_machine]]\nname=\"pc\"\nmax_concurrent=4\nhosts=[\"pc\",\"nope\"]\n",
+		"same host":    "[[shared_machine]]\nname=\"pc\"\nmax_concurrent=4\nhosts=[\"pc\",\"pc\"]\n",
+		"cap too low":  "[[shared_machine]]\nname=\"pc\"\nmax_concurrent=1\nhosts=[\"pc\",\"pc-wsl\"]\n",
+		"no cap":       "[[shared_machine]]\nname=\"pc\"\nhosts=[\"pc\",\"pc-wsl\"]\n",
+		"bad name":     "[[shared_machine]]\nname=\"PC\"\nmax_concurrent=4\nhosts=[\"pc\",\"pc-wsl\"]\n",
+		"two machines": "[[shared_machine]]\nname=\"a\"\nmax_concurrent=4\nhosts=[\"pc\",\"pc-wsl\"]\n[[shared_machine]]\nname=\"b\"\nmax_concurrent=4\nhosts=[\"pc-wsl\",\"other\"]\n",
+		"dup name":     "[[shared_machine]]\nname=\"a\"\nmax_concurrent=4\nhosts=[\"pc\",\"pc-wsl\"]\n[[shared_machine]]\nname=\"a\"\nmax_concurrent=4\nhosts=[\"other\",\"pc\"]\n",
+	} {
+		if _, err := Load(write(t, base+s)); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+}

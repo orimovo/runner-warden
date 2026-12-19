@@ -168,6 +168,19 @@ func hostReserved(s scheduler.Status, name string) string {
 	return "-"
 }
 
+// sharedLine is one [[shared_machine]]: slots in use and, per host, its
+// runners and waiting jobs, e.g.
+// "shared   kyles-pc 3 of 4 slots: kyles-pc-wsl 2 (5 waiting), kyles-pc 1 (1 waiting)".
+func sharedLine(sm scheduler.SharedUsage) string {
+	used := 0
+	parts := make([]string, 0, len(sm.Members))
+	for _, m := range sm.Members {
+		used += m.Runners
+		parts = append(parts, fmt.Sprintf("%s %d (%d waiting)", m.Name, m.Runners, m.Waiting))
+	}
+	return fmt.Sprintf("shared   %s %d of %d slots: %s", sm.Name, used, sm.Slots, strings.Join(parts, ", "))
+}
+
 func renderStatus(out io.Writer, rep daemon.StatusReport) {
 	s := rep.Scheduler
 	if rep.Starting != "" {
@@ -241,6 +254,9 @@ func renderStatus(out io.Writer, rep daemon.StatusReport) {
 		fmt.Fprintf(mw, "%s\t%s\t%s\t%s\t%d\n", h, "windows host", state, "-", busyOn[h])
 	}
 	_ = mw.Flush()
+	for _, sm := range s.Shared {
+		fmt.Fprintln(out, sharedLine(sm))
+	}
 
 	idle := 0
 	var busy []scheduler.LaneStatus

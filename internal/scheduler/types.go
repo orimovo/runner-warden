@@ -149,9 +149,10 @@ type Options struct {
 	// Same rules as VMCost. Nil = pinning to a Windows machine never grants.
 	VMNamed func(name string) (mem int64, up, remote, idle bool)
 	// RemoteVM reports that a Windows lane's next job goes to a separate
-	// machine, which takes none of this host's CPU. It runs under the
-	// scheduler lock and must not block. Nil = never.
-	RemoteVM func(LaneKey) bool
+	// machine, which takes none of this host's CPU, and that machine's name.
+	// The grant then names it, so StartRunner must start the runner there.
+	// It runs under the scheduler lock and must not block. Nil = never.
+	RemoteVM func(LaneKey) (name string, remote bool)
 
 	// LinuxHosts are separate machines jobs of their OS overflow to when
 	// this host's ledger cannot fit them (macOS hosts too, despite the name).
@@ -162,6 +163,46 @@ type Options struct {
 	// HostUp reports a remote host reachable. It runs under the scheduler
 	// lock and must not block. Nil = always.
 	HostUp func(name string) bool
+	// Shared are physical machines behind several remote hosts (LinuxHosts
+	// entries and Windows hosts): their hosts share one job cap, divided by
+	// demand.
+	Shared []SharedMachine
+}
+
+// SharedMachine is one physical machine behind several remote hosts, such as
+// a PC that is a Windows host and, through WSL, a Linux host. Its hosts run
+// at most Slots jobs together. While more than one has jobs waiting, the one
+// with the most waiting takes the next free slot (a tie goes to a Windows
+// host, then to the earlier member), and a host with waiting jobs and no
+// runner there always keeps a slot.
+type SharedMachine struct {
+	Name    string
+	Slots   int
+	Members []SharedMember
+}
+
+// SharedMember is one host of a SharedMachine: a LinuxHosts entry (OS Linux)
+// or a Windows host as VMNamed and RemoteVM name it (OS Windows).
+type SharedMember struct {
+	Name   string
+	OS     core.OS
+	Serves func(core.Target) bool // nil = every target
+}
+
+// SharedUsage is one shared machine in Status.
+type SharedUsage struct {
+	Name    string            `json:"name"`
+	Slots   int               `json:"slots"`
+	Members []SharedHostUsage `json:"members"`
+}
+
+// SharedHostUsage is one host of a shared machine: its runners there and the
+// jobs waiting that it could take.
+type SharedHostUsage struct {
+	Name    string  `json:"name"`
+	OS      core.OS `json:"os"`
+	Runners int     `json:"runners"`
+	Waiting int     `json:"waiting"`
 }
 
 // RemoteHost is a machine that runs jobs of its OS for the targets Serves
@@ -326,6 +367,7 @@ type Status struct {
 	Held     int             `json:"held"`
 	Lanes    []LaneStatus    `json:"lanes"`
 	Hosts    []HostUsage     `json:"hosts,omitempty"`
+	Shared   []SharedUsage   `json:"shared,omitempty"`
 }
 
 // RestoredRunner is a runner found in the store/backends at startup.
@@ -337,4 +379,5 @@ type RestoredRunner struct {
 	Started bool      // the job has started (otherwise it is still unstarted)
 	Host    string    // remote Linux host it runs on, "" for this host
 	Remote  bool      // runs on another machine (a Windows host): reserves nothing here
+	Machine string    // Windows VM or host it runs on, "" if unknown
 }

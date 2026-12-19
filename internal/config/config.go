@@ -131,6 +131,10 @@ type Config struct {
 	Caches    []Cache   `toml:"cache"`
 	Costs     []Cost    `toml:"cost"`
 	Targets   []Target  `toml:"target"`
+	// SharedMachines are physical machines that carry more than one host
+	// entry (a PC that is a [[windows.host]] and, through WSL, a
+	// [[linux.host]]): their hosts share one job cap, divided by demand.
+	SharedMachines []SharedMachine `toml:"shared_machine"`
 	Cloud     Cloud     `toml:"cloud"`
 	Sessions  []Session `toml:"sessions,omitempty"`
 	// SessionTotal is divided equally between the Sessions users.
@@ -488,6 +492,18 @@ func (h LinuxHost) SSHAddr() string {
 // Serves reports whether the host may run jobs for a target.
 func (h LinuxHost) Serves(t core.Target) bool {
 	return WindowsVM{Targets: h.Targets}.Serves(t)
+}
+
+// SharedMachine is one physical machine behind several host entries. Its
+// hosts run at most MaxConcurrent jobs together; each host's own limits
+// (max_concurrent, memory_budget) still apply. When more than one of them has
+// jobs waiting, the one with the most waiting takes the next free slot (a tie
+// goes to a Windows host), and every host with waiting jobs keeps at least
+// one slot.
+type SharedMachine struct {
+	Name          string   `toml:"name"`
+	MaxConcurrent int      `toml:"max_concurrent"` // jobs at once across Hosts
+	Hosts         []string `toml:"hosts"`          // [[linux.host]] and [[windows.host]] names
 }
 
 // Windows configures the Windows VM backend.
@@ -1169,6 +1185,7 @@ func (c *Config) Validate() error {
 			add("linux.host %q: binary must be an absolute path without spaces or quotes", h.Name)
 		}
 	}
+	c.validateShared(add)
 	if s := c.AutoCache.Scope; s != "repo" && s != "org" && s != "off" {
 		add("auto_cache.scope must be repo, org or off")
 	}
@@ -1346,4 +1363,40 @@ func shellSafe(s string) bool {
 	return !strings.ContainsFunc(s, func(r rune) bool {
 		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_' && r != '.'
 	})
+}
+
+// validateShared checks [[shared_machine]]: a unique name, at least two
+// distinct hosts that are [[linux.host]] or [[windows.host]] entries and
+// belong to no other shared machine, and a cap that leaves each host a slot.
+func (c *Config) validateShared(add func(string, ...any)) {
+	hosts := map[string]bool{}
+	for _, h := range c.Linux.Hosts {
+		hosts[h.Name] = true
+	}
+	for _, h := range c.Windows.Hosts {
+		hosts[h.Name] = true
+	}
+	names, owner := map[string]bool{}, map[string]string{}
+	for i, m := range c.SharedMachines {
+		if naming.ValidatePrefix(m.Name) != nil || names[m.Name] {
+			add("shared_machine[%d]: name must be unique lowercase letters, digits and hyphens", i)
+		}
+		names[m.Name] = true
+		if len(m.Hosts) < 2 {
+			add("shared_machine %q: list at least two hosts", m.Name)
+		}
+		for _, h := range m.Hosts {
+			switch {
+			case !hosts[h]:
+				add("shared_machine %q: %q is not a [[linux.host]] or [[windows.host]]", m.Name, h)
+			case owner[h] != "":
+				add("shared_machine %q: host %q is already on shared_machine %q", m.Name, h, owner[h])
+			default:
+				owner[h] = m.Name
+			}
+		}
+		if m.MaxConcurrent < len(m.Hosts) {
+			add("shared_machine %q: max_concurrent must be at least the number of hosts (%d)", m.Name, len(m.Hosts))
+		}
+	}
 }

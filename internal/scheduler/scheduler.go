@@ -64,6 +64,7 @@ type runnerRec struct {
 	released  bool
 	vmKey     string // ledger key of the pending VM reservation, "" once converted
 	host      string // remote Linux host
+	machine   string // Windows VM or host it was started for, "" when the pool chose
 	remote    bool   // on another machine (Linux or Windows host): reserves nothing here
 }
 
@@ -241,11 +242,21 @@ func (s *Scheduler) fullReq(r *jobRec) admission.Request {
 	return admission.Request{Mem: r.cost + s.o.RunnerOverhead, PinnedCores: r.pinned, CPU: r.cpu}
 }
 
-// remoteVM reports that a new grant on lk goes to a separate Windows machine.
-// It is decided once, at the grant: later the lane's next job may go
-// elsewhere, which says nothing about the runners already started.
-func (s *Scheduler) remoteVM(lk LaneKey) bool {
-	return s.vmManaged(lk) && s.o.RemoteVM != nil && s.o.RemoteVM(lk)
+// remoteVM reports that a new grant on lk goes to a separate Windows machine,
+// and which. It is decided once, at the grant: later the lane's next job may
+// go elsewhere, which says nothing about the runners already started.
+func (s *Scheduler) remoteVM(lk LaneKey) (string, bool) {
+	if !s.vmManaged(lk) || s.o.RemoteVM == nil {
+		return "", false
+	}
+	return s.o.RemoteVM(lk)
+}
+
+// goesRemoteVM reports that rec's next grant would go to a remote Windows
+// host.
+func (s *Scheduler) goesRemoteVM(rec *jobRec) bool {
+	_, ok := s.remoteVM(rec.lane)
+	return ok
 }
 
 // vmNeed is the VM memory a new grant on lk must reserve: zero unless the lane
@@ -850,7 +861,7 @@ func (s *Scheduler) Restore(rs []RestoredRunner) {
 			}
 			s.lane(r.Lane)
 			s.seq++
-			rr := &runnerRec{tok: fmt.Sprintf("r%d", s.seq), seq: s.seq, name: r.Name, lane: r.Lane, createdAt: r.Created, host: r.Host, remote: r.Host != "" || r.Remote}
+			rr := &runnerRec{tok: fmt.Sprintf("r%d", s.seq), seq: s.seq, name: r.Name, lane: r.Lane, createdAt: r.Created, host: r.Host, machine: r.Machine, remote: r.Host != "" || r.Remote}
 			if rr.createdAt.IsZero() {
 				rr.createdAt = s.now()
 			}
@@ -1226,8 +1237,10 @@ func (s *Scheduler) candidates() []cand {
 func (s *Scheduler) oldestWaiter() *admission.Waiter {
 	var ws []admission.Waiter
 	for _, r := range s.heads() {
-		// A job only hosts can run never waits for this host's memory.
-		if s.fitsEver(r) && !s.o.HostsOnly[r.lane.OS] && !s.pinnedRemote(r) && !s.ruleFull(r) {
+		// A job only hosts can run never waits for this host's memory, nor
+		// does one whose next machine is a remote Windows host (a shared
+		// machine may hold it back for its share).
+		if s.fitsEver(r) && !s.o.HostsOnly[r.lane.OS] && !s.pinnedRemote(r) && !s.goesRemoteVM(r) && !s.ruleFull(r) {
 			ws = append(ws, s.waiter(r))
 		}
 	}
@@ -1385,15 +1398,21 @@ func (s *Scheduler) tryGrant(c cand, oldest *admission.Waiter, claimed bool) boo
 	if rec.machine != "" {
 		return s.grantPinned(rec, tok, blocked)
 	}
-	if s.remoteVM(rec.lane) { // takes nothing here, like a Linux host
+	if vm, ok := s.remoteVM(rec.lane); ok { // takes nothing here, like a Linux host
+		// The pool would hand the job to vm; a shared machine that owes its
+		// next slot elsewhere holds the job back rather than send it to a
+		// local VM that StartRunner would not pick.
+		if !s.shareOK(vm) {
+			return false
+		}
 		s.led.Force(tok, admission.Request{})
-		s.startRunner(rec, tok, s.seq, admission.Reservation{}, false, "", "")
+		s.startRunner(rec, tok, s.seq, admission.Reservation{}, false, "", "", vm)
 		s.runners[tok].remote = true
 		return true
 	}
 	if local && !blocked && !s.o.HostsOnly[rec.lane.OS] {
 		if res, vmKey, ok := s.reserveRunner(rec, tok, s.fullReq(rec)); ok {
-			s.startRunner(rec, tok, s.seq, res, false, vmKey, "")
+			s.startRunner(rec, tok, s.seq, res, false, vmKey, "", "")
 			return true
 		}
 	}
@@ -1405,7 +1424,7 @@ func (s *Scheduler) tryGrant(c cand, oldest *admission.Waiter, claimed bool) boo
 		return false
 	}
 	s.led.Force(tok, admission.Request{})
-	s.startRunner(rec, tok, s.seq, admission.Reservation{}, false, "", host)
+	s.startRunner(rec, tok, s.seq, admission.Reservation{}, false, "", host, "")
 	return true
 }
 
@@ -1423,8 +1442,11 @@ func (s *Scheduler) grantPinned(rec *jobRec, tok string, blocked bool) bool {
 			return false
 		}
 		if remote {
+			if !s.shareOK(rec.machine) {
+				return false
+			}
 			s.led.Force(tok, admission.Request{})
-			s.startRunner(rec, tok, s.seq, admission.Reservation{}, false, "", "")
+			s.startRunner(rec, tok, s.seq, admission.Reservation{}, false, "", "", rec.machine)
 			s.runners[tok].remote = true
 			return true
 		}
@@ -1439,14 +1461,14 @@ func (s *Scheduler) grantPinned(rec *jobRec, tok string, blocked bool) bool {
 		if !ok {
 			return false
 		}
-		s.startRunner(rec, tok, s.seq, res, false, vmKey, "")
+		s.startRunner(rec, tok, s.seq, res, false, vmKey, "", rec.machine)
 		return true
 	}
 	if !s.hostOK(rec.machine, rec) {
 		return false
 	}
 	s.led.Force(tok, admission.Request{})
-	s.startRunner(rec, tok, s.seq, admission.Reservation{}, false, "", rec.machine)
+	s.startRunner(rec, tok, s.seq, admission.Reservation{}, false, "", rec.machine, "")
 	return true
 }
 
@@ -1470,7 +1492,7 @@ func (s *Scheduler) pinnedRemote(r *jobRec) bool {
 func (s *Scheduler) hostOK(name string, rec *jobRec) bool {
 	for _, h := range s.o.LinuxHosts {
 		if h.Name == name {
-			return s.hostFree(h, rec) && !s.hostHeld(h, rec)
+			return s.hostFree(h, rec) && !s.hostHeld(h, rec) && s.shareOK(h.Name)
 		}
 	}
 	return false
@@ -1480,7 +1502,7 @@ func (s *Scheduler) hostOK(name string, rec *jobRec) bool {
 // lane's target that can take rec now, or "".
 func (s *Scheduler) freeHost(rec *jobRec) string {
 	for _, h := range s.o.LinuxHosts {
-		if s.hostFree(h, rec) && !s.hostHeld(h, rec) {
+		if s.hostFree(h, rec) && !s.hostHeld(h, rec) && s.shareOK(h.Name) {
 			return h.Name
 		}
 	}
@@ -1649,14 +1671,13 @@ func (s *Scheduler) canStartRunner(t core.Target) (local, target bool) {
 	return s.o.MaxRunners <= 0 || all < s.o.MaxRunners, true
 }
 
-func (s *Scheduler) startRunner(rec *jobRec, tok string, seq int, res admission.Reservation, parked bool, vmKey, host string) {
-	rr := &runnerRec{tok: tok, seq: seq, lane: rec.lane, full: !parked, parked: parked, job: rec, createdAt: s.now(), vmKey: vmKey, host: host, remote: host != ""}
+// startRunner records and starts a runner: on remote Linux host host, or,
+// on a Windows lane, on Windows VM or host machine ("" lets the pool choose).
+func (s *Scheduler) startRunner(rec *jobRec, tok string, seq int, res admission.Reservation, parked bool, vmKey, host, machine string) {
+	rr := &runnerRec{tok: tok, seq: seq, lane: rec.lane, full: !parked, parked: parked, job: rec, createdAt: s.now(), vmKey: vmKey, host: host, machine: machine, remote: host != ""}
 	s.runners[tok] = rr
 	rec.rr, rec.phase = rr, pStarting
-	g := Grant{Key: tok, MemBytes: res.Mem, CPUSet: res.CPUSet(), Parked: parked, Job: rec.job, Devices: rec.devices, Image: rec.image, Host: host}
-	if s.vmManaged(rec.lane) {
-		g.Machine = rec.machine
-	}
+	g := Grant{Key: tok, MemBytes: res.Mem, CPUSet: res.CPUSet(), Parked: parked, Job: rec.job, Devices: rec.devices, Image: rec.image, Host: host, Machine: machine}
 	lk := rec.lane
 	s.log.info("starting runner", "job", rec.id, "lane", lk.Lane, "mem", res.Mem, "parked", parked, "host", host)
 	s.effect(func(ctx context.Context) {
@@ -1749,7 +1770,9 @@ func (s *Scheduler) promote() {
 			)
 		})
 		for _, rec := range cs {
-			if local, _ := s.canStartRunner(rec.lane.Target); !local || s.o.HostsOnly[rec.lane.OS] || rec.machine != "" || s.ruleFull(rec) {
+			// A job bound for a remote Windows host is not parked here: the
+			// pool could hand the parked runner to that host past its share.
+			if local, _ := s.canStartRunner(rec.lane.Target); !local || s.o.HostsOnly[rec.lane.OS] || rec.machine != "" || s.goesRemoteVM(rec) || s.ruleFull(rec) {
 				continue
 			}
 			s.seq++
@@ -1763,7 +1786,7 @@ func (s *Scheduler) promote() {
 				continue
 			}
 			s.log.info("promoting held job to parked runner", "job", rec.id, "lane", rec.lane.Lane)
-			s.startRunner(rec, tok, s.seq, res, true, vmKey, "")
+			s.startRunner(rec, tok, s.seq, res, true, vmKey, "", "")
 			return
 		}
 	}
@@ -1859,6 +1882,7 @@ func (s *Scheduler) Snapshot() Status {
 		st.Lanes = append(st.Lanes, ls)
 	}
 	st.Hosts = s.hostUsage()
+	st.Shared = s.sharedUsage()
 	return st
 }
 
