@@ -101,9 +101,14 @@ func shellCommand(shell, script string) (string, error) {
 	return shell + " -NoProfile -NonInteractive -EncodedCommand " + enc, nil
 }
 
-func notRecognized(s string) bool {
+// shellUnavailable reports whether pwsh could not be started at all: missing,
+// or present only as a Store app alias that this session cannot start
+// ("Program 'pwsh.exe' failed to run": ApplicationFailedException).
+func shellUnavailable(s string) bool {
 	s = strings.ToLower(s)
-	return strings.Contains(s, "is not recognized") || strings.Contains(s, "cannot find") || strings.Contains(s, "command not found")
+	return strings.Contains(s, "is not recognized") || strings.Contains(s, "cannot find") ||
+		strings.Contains(s, "command not found") ||
+		(strings.Contains(s, "pwsh") && (strings.Contains(s, "failed to run") || strings.Contains(s, "applicationfailedexception")))
 }
 
 func (x *sshExec) Run(ctx context.Context, script string) (string, string, int, error) {
@@ -124,7 +129,7 @@ func (x *sshExec) RunStdin(ctx context.Context, script, stdin string) (string, s
 		if err != nil {
 			return out, errs, code, err
 		}
-		if i == 0 && len(shells) == 2 && code != 0 && notRecognized(out+errs) {
+		if i == 0 && len(shells) == 2 && code != 0 && shellUnavailable(out+errs) {
 			x.winPS.Store(true)
 			continue
 		}
