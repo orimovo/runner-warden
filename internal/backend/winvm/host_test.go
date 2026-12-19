@@ -163,7 +163,7 @@ func TestEnsurePackages(t *testing.T) {
 	}
 	fail := true
 	f.ex.handler = func(s, _ string) (string, string, int, error) {
-		if strings.Contains(s, "winget list") {
+		if strings.Contains(s, "Invoke-Winget @('list'") {
 			if fail {
 				return "failed Microsoft.VisualStudio.2022.BuildTools -1\n", "", 0, nil
 			}
@@ -179,7 +179,10 @@ func TestEnsurePackages(t *testing.T) {
 	if err != nil || len(got) != 1 || f.pool.NeedsPackages("pc") || len(f.pool.PackagesPending()) != 0 {
 		t.Fatalf("%v %v", got, err)
 	}
-	js, _ := f.ex.find("winget list")
+	js, _ := f.ex.find("Invoke-Winget @('list'")
+	if !strings.Contains(js.script, `DesktopAppInstaller_*__8wekyb3d8bbwe\winget.exe`) {
+		t.Fatal("winget must run from its install dir, not the Store alias")
+	}
 	if !strings.Contains(js.script, "ov = '--quiet --add Microsoft.VisualStudio.Workload.VCTools'") {
 		t.Fatal("override not passed")
 	}
