@@ -84,6 +84,16 @@ func (d *Daemon) repoRust(ctx context.Context, j core.Job) *toolchain.Rust {
 	return r
 }
 
+// rustPin is the job repo's toolchain as Windows and macOS backends take it;
+// they install it on the machine when they start the runner.
+func (d *Daemon) rustPin(ctx context.Context, j core.Job) *core.RustPin {
+	r := d.repoRust(ctx, j)
+	if r == nil {
+		return nil
+	}
+	return &core.RustPin{Channel: r.Channel, Key: r.Key(), Args: r.InstallArgs()}
+}
+
 // preinstallRust installs the toolchain the job's repo pins into its
 // automatic cache before the runner starts, so parallel jobs do not race to
 // install it. It never fails the job: on any problem the job installs the

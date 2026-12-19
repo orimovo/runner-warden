@@ -24,6 +24,7 @@ import (
 	"github.com/orimovo/runner-warden/internal/console"
 	"github.com/orimovo/runner-warden/internal/core"
 	"github.com/orimovo/runner-warden/internal/naming"
+	"github.com/orimovo/runner-warden/internal/toolchain"
 )
 
 // Commander runs a command line on the Mac with stdin (an SSH session).
@@ -76,6 +77,8 @@ type Host struct {
 	// starts while runner dirs or the tool cache are being cleaned up.
 	maint sync.Mutex
 	busy  atomic.Bool // maintenance running: the slot is held
+
+	rust toolchain.Machines
 
 	stateMu  sync.Mutex
 	active   map[string]bool // runners started or adopted and not cleaned up
@@ -305,6 +308,7 @@ func (h *Host) Start(ctx context.Context, spec core.RunnerSpec) (core.Handle, er
 	if err := h.ensureSetup(ctx); err != nil {
 		h.log.Warn("mac guest setup failed before a job", "host", h.cfg.Name, "error", err.Error())
 	}
+	h.ensureRust(ctx, spec.Rust)                 // after setup, which may install rustup
 	esc := strings.ReplaceAll(runCmd, "$", `\$`) // the heredoc expands only $D
 	script := strings.Replace(pruneScript, "PRUNE_KB", strconv.Itoa(pruneBelowKB), 1) + h.pinScript(spec.KeepTools) + `set -e
 D=` + h.dir(spec.Name) + `

@@ -188,3 +188,15 @@ func TestPreinstallRustRemoteHostIsMemoised(t *testing.T) {
 		t.Fatalf("a finished remote install is not asked again: %v", b.hosts)
 	}
 }
+
+func TestRustPinForWindowsAndMac(t *testing.T) {
+	api := &rustAPI{fakeAPI: &fakeAPI{}, files: map[string]string{"rust-toolchain.toml": pinned}}
+	d := rustDaemon(api)
+	p := d.rustPin(context.Background(), grantFor("x").Job)
+	if p == nil || p.Channel != "1.91.1" || p.Key == "" || len(p.Args) == 0 {
+		t.Fatalf("%+v", p)
+	}
+	if d := rustDaemon(&rustAPI{fakeAPI: &fakeAPI{}}); d.rustPin(context.Background(), grantFor("x").Job) != nil {
+		t.Fatal("no pin")
+	}
+}

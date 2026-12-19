@@ -27,6 +27,7 @@ type WindowsPool interface {
 	PackagesPending() []string
 	NeedsPackages(vm string) bool
 	EnsurePackages(ctx context.Context, vm string) ([]string, error)
+	PruneRust(ctx context.Context)
 	Peek(t core.Target) (vm string, mem int64, up bool)
 	Release(vm string)
 	EnsureUp(ctx context.Context, vm string) error
@@ -568,6 +569,7 @@ func (d *Daemon) windowsPackagesLoop(ctx context.Context) error {
 				d.log.Info("windows packages installed", "vm", vm, "packages", got)
 			}
 		}
+		d.win.PruneRust(ctx)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
