@@ -132,10 +132,14 @@ func TestRenderStatusShowsMacDisks(t *testing.T) {
 	renderStatus(&b, rep)
 	out := b.String()
 	for _, want := range []string{"PAUSED (disk)", "guest disk 3GiB free of 100GiB (min 10GiB); host disk 80GiB free of 500GiB (min 20GiB)",
-		"PAUSED: guest disk", "budget 10GiB, trimmed to 8GiB", "pinned", "removed flutter/3.19.6-stable", "runner-base", "delete by hand"} {
+		"PAUSED: guest disk", "budget 10GiB, trimmed to 8GiB", "pinned", "removed flutter/3.19.6-stable", "runner-base"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)
 		}
+	}
+	// An unused VM points at cleanup, not at deleting it by hand.
+	if strings.Contains(out, "by hand") || !strings.Contains(out, "runner-warden cleanup") {
+		t.Fatalf("unused VMs must point at cleanup:\n%s", out)
 	}
 }
 

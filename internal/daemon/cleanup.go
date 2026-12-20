@@ -7,7 +7,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orimovo/runner-warden/internal/autocache"
 	"github.com/orimovo/runner-warden/internal/backend/hostpool"
+	"github.com/orimovo/runner-warden/internal/backend/linuxhost"
+	"github.com/orimovo/runner-warden/internal/backend/winvm"
+	"github.com/orimovo/runner-warden/internal/config"
 	"github.com/orimovo/runner-warden/internal/core"
 	"github.com/orimovo/runner-warden/internal/hookapi"
 	"github.com/orimovo/runner-warden/internal/imagegc"
@@ -91,19 +95,14 @@ func (d *Daemon) cleanup(ctx context.Context, req hookapi.CleanupRequest) hookap
 		}
 	}
 	if req.DryRun && d.cfg.Windows.Enabled {
-		var wins []string
-		for _, v := range d.cfg.Windows.VMs {
-			wins = append(wins, v.Name)
-		}
-		for _, h := range d.cfg.Windows.Hosts {
-			wins = append(wins, h.Name)
-		}
-		for _, vm := range wins {
-			if want(vm) {
-				out = append(out, core.CleanupHost{Host: vm, Kind: "windows", Free: -1, DryRun: true,
-					Note: "nothing to clean: each job's folder and temp files are removed when the job ends"})
+		for _, v := range d.cfg.Windows.Members() {
+			if want(v.Name) {
+				out = append(out, d.windowsPlan(ctx, v, local))
 			}
 		}
+	}
+	if req.DryRun {
+		out = d.withUsage(out)
 	}
 	if req.Host != "" && len(out) == 0 {
 		return hookapi.CleanupResponse{Error: fmt.Sprintf("no host %q with anything to clean", req.Host)}
@@ -126,13 +125,96 @@ func (d *Daemon) localPlan(ctx context.Context, gc DiskGC, name string, unusedFo
 		ch.Error = err.Error()
 		return ch
 	}
-	ch.Items = append(ch.Items,
-		core.CleanupItem{ID: "images", Label: fmt.Sprintf("unused Docker images (%d, untouched for %s)", p.Images, core.AgeText(unusedFor)), Bytes: p.ImageBytes, Class: core.CleanAuto},
-		core.CleanupItem{ID: "build-cache", Label: "Docker build cache untouched for " + core.AgeText(unusedFor), Bytes: p.BuildCacheBytes, Class: core.CleanAuto})
+	ch.Items = linuxhost.DockerItems(p.Images, p.ImageBytes, p.BuildCacheBytes, unusedFor, name)
 	if p.VolumesEnabled && len(p.Volumes) > 0 {
-		ch.Items = append(ch.Items, core.CleanupItem{ID: "volumes", Label: fmt.Sprintf("unused Docker volumes (%d, by volume_gc's keep rules)", len(p.Volumes)), Bytes: -1, Class: core.CleanReview})
+		ch.Items = append(ch.Items, core.CleanupItem{ID: "volumes", Label: fmt.Sprintf("unused Docker volumes (%d, by volume_gc's keep rules)", len(p.Volumes)), Bytes: -1, Class: core.CleanReview,
+			Detail: "In Docker's storage on " + name + ". No container uses them, but they may hold data someone still wants: deleting them loses it for good."})
+	}
+	ch.Usage = linuxhost.DockerUsage(p.ImagesTotal, p.BuildCacheTotal, name)
+	for _, v := range d.cfg.Windows.VMs {
+		if d.cfg.Windows.Enabled && v.StorageDir != "" {
+			ch.Usage = append(ch.Usage, core.StorageUse{Kind: core.UseWindowsVM, Label: "Windows VM " + v.Name + " disk (" + v.StorageDir + ")", Bytes: allocated(v.StorageDir)})
+		}
 	}
 	return ch
+}
+
+// windowsDiskUser measures a Windows member's work folders.
+type windowsDiskUser interface {
+	DiskUse(ctx context.Context, vm string) (winvm.DiskUse, error)
+}
+
+// windowsPlan is a Windows member's plan: nothing to clean (each job's
+// folder goes when the job ends), and what its work folders hold.
+func (d *Daemon) windowsPlan(ctx context.Context, v config.WindowsVM, local string) core.CleanupHost {
+	ch := core.CleanupHost{Host: v.Name, Kind: "windows", Free: -1, DryRun: true,
+		Note: "nothing to clean: each job's folder and temp files are removed when the job ends"}
+	if !v.IsRemote() {
+		ch.Inside = local
+	}
+	wu, ok := d.win.(windowsDiskUser)
+	if !ok {
+		return ch
+	}
+	u, err := wu.DiskUse(ctx, v.Name)
+	if err != nil {
+		ch.Note += "; work folders are measured once it is up"
+		return ch
+	}
+	ch.Free, ch.Size = u.Free, u.Size
+	if u.Work >= 0 {
+		ch.Usage = []core.StorageUse{{Kind: core.UseWindowsWork, Label: "job work folders (" + d.cfg.Windows.WorkDir + " on " + v.Name + ")", Bytes: u.Work}}
+	}
+	return ch
+}
+
+// withUsage completes a plan's storage figures: each Linux machine's
+// automatic caches, a tart VM or image listed once per Mac (hosts on one
+// Mac see the same ones), and each host's total.
+func (d *Daemon) withUsage(out []core.CleanupHost) []core.CleanupHost {
+	d.mu.Lock()
+	caches := slices.Clone(d.caches)
+	d.mu.Unlock()
+	seen := map[string]bool{}
+	for i := range out {
+		h := &out[i]
+		switch h.Kind {
+		case "linux", "linux-host":
+			machine := ""
+			if h.Kind == "linux-host" {
+				machine = h.Host
+			}
+			if u, ok := autoCacheUse(caches, machine, h.Host); ok {
+				h.Usage = append(h.Usage, u)
+			}
+		case "mac":
+			if h.Machine != "" && seen[h.Machine] {
+				h.Usage = slices.DeleteFunc(h.Usage, func(u core.StorageUse) bool { return u.Unused })
+				h.Items = slices.DeleteFunc(h.Items, func(it core.CleanupItem) bool { return strings.HasPrefix(it.ID, "vm:") })
+			}
+			if h.Machine != "" {
+				seen[h.Machine] = true
+			}
+		}
+		h.Used = core.UsedBytes(h.Usage)
+	}
+	return out
+}
+
+// autoCacheUse sums one machine's automatic caches ("" is this host).
+func autoCacheUse(caches []autocache.Usage, machine, name string) (core.StorageUse, bool) {
+	var n int64
+	found := false
+	for _, c := range caches {
+		if c.Machine == machine {
+			n += c.Bytes
+			found = true
+		}
+	}
+	if !found {
+		return core.StorageUse{}, false
+	}
+	return core.StorageUse{Kind: core.UseAutoCache, Label: "automatic caches: tool and package caches jobs share (auto_cache, on " + name + ")", Bytes: n}, true
 }
 
 func (d *Daemon) localRun(ctx context.Context, gc DiskGC, name string, ids []string) core.CleanupHost {

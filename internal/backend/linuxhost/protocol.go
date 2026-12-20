@@ -41,10 +41,15 @@ type DiskGC struct {
 
 // DiskGCResult is the host's answer to OpDiskGC.
 type DiskGCResult struct {
-	Images          int    `json:"images"`
-	ImageBytes      int64  `json:"image_bytes"`
-	BuildCacheBytes int64  `json:"build_cache_bytes"` // -1 unknown
-	Free            int64  `json:"free"`              // the Docker disk, -1 unknown
+	Images          int   `json:"images"`
+	ImageBytes      int64 `json:"image_bytes"`
+	BuildCacheBytes int64 `json:"build_cache_bytes"` // -1 unknown
+	// A plan's totals: all Docker images and the whole build cache (-1
+	// unknown). Totals is false from an agent too old to send them.
+	Totals          bool   `json:"totals,omitempty"`
+	ImagesTotal     int64  `json:"images_total,omitempty"`
+	BuildCacheTotal int64  `json:"build_cache_total,omitempty"`
+	Free            int64  `json:"free"` // the Docker disk, -1 unknown
 	Size            int64  `json:"size"`
 	Note            string `json:"note,omitempty"`
 	// Log is a run's commands as it ran them (docker image rm …), for the
