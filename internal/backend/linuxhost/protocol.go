@@ -108,5 +108,9 @@ type Response struct {
 	GC      *DiskGCResult     `json:"gc,omitempty"`
 	Console []console.File    `json:"console,omitempty"`
 	Rust    string            `json:"rust,omitempty"` // OpRustup: a toolchain.Outcome
-	Error   string            `json:"error,omitempty"`
+	// OpPing: the host's memory and logical CPUs, to size a host whose config
+	// sets neither max_concurrent nor memory_budget. 0 = unknown.
+	MemTotal int64  `json:"mem_total,omitempty"`
+	CPUs     int    `json:"cpus,omitempty"`
+	Error    string `json:"error,omitempty"`
 }
