@@ -127,9 +127,9 @@ func (d *Daemon) localPlan(ctx context.Context, gc DiskGC, name string, unusedFo
 		return ch
 	}
 	ch.Items = append(ch.Items,
-		core.CleanupItem{ID: "images", Label: fmt.Sprintf("unused Docker images (%d, untouched for %s)", p.Images, unusedFor), Bytes: p.ImageBytes, Class: core.CleanAuto},
-		core.CleanupItem{ID: "build-cache", Label: "Docker build cache untouched for " + unusedFor.String(), Bytes: p.BuildCacheBytes, Class: core.CleanAuto})
-	if p.VolumesEnabled {
+		core.CleanupItem{ID: "images", Label: fmt.Sprintf("unused Docker images (%d, untouched for %s)", p.Images, core.AgeText(unusedFor)), Bytes: p.ImageBytes, Class: core.CleanAuto},
+		core.CleanupItem{ID: "build-cache", Label: "Docker build cache untouched for " + core.AgeText(unusedFor), Bytes: p.BuildCacheBytes, Class: core.CleanAuto})
+	if p.VolumesEnabled && len(p.Volumes) > 0 {
 		ch.Items = append(ch.Items, core.CleanupItem{ID: "volumes", Label: fmt.Sprintf("unused Docker volumes (%d, by volume_gc's keep rules)", len(p.Volumes)), Bytes: -1, Class: core.CleanReview})
 	}
 	return ch
