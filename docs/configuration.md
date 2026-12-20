@@ -107,8 +107,10 @@ name = "pc-wsl"
 address = "pc.example.ts.net"    # host or host:port (default 22)
 ssh_user = "me"                  # default root; key: linux.ssh_key_file (default windows.ssh_key_file)
 exec = "wsl -d Ubuntu -u root --"  # runs commands as root there; default "sudo -n"
-memory_budget = "28GiB"          # memory its jobs may use: it takes as many as fit by their memory cost
-# max_concurrent = 4             # optional job cap on top; default 2 without memory_budget, none with it
+# Leave all three out and the host sizes itself: one job per CPU, its RAM less 15% (at least 2 GiB).
+keep_free = "6GiB"               # or: RAM kept for the machine's own use; jobs get the rest it reports
+# memory_budget = "28GiB"        # or: memory its jobs may use (cut to the RAM less what it keeps free)
+# max_concurrent = 4             # optional job cap on top; one per CPU when sized from keep_free or nothing
 targets = ["my-org"]
 
 [macos]                          # macOS jobs, in tart VMs on separate Macs
@@ -219,7 +221,8 @@ A `[[linux.host]]` takes Linux jobs this host cannot fit. It runs the same Docke
 |---|---|
 | Needs | SSH to the machine, Docker Engine and systemd there, root through `exec`. runner-warden installs its own binary at `binary` (default `/usr/local/bin/runner-warden`) and replaces it after every update |
 | Routing | This host first. A job goes to a host only when this host's memory or CPU budget (or `max_runners`) cannot fit it, a reachable host serving its target has room for it, and its rule is not `local`. Hosts are tried in config order |
-| Budget | Host jobs reserve none of this host's memory or CPU. With `memory_budget` a host takes jobs until their memory costs fill it, the same cost a job reserves here: its `[[cost]]` `mem`, else the p90 of its learned peaks plus 15%, else `default_job_mem`, plus `runner_overhead`. Two 7 GiB jobs never land together on a 12 GiB budget, while several small ones fill the gaps. `max_concurrent` caps the job count on top (default 2 without a budget, no cap with one) |
+| Budget | Host jobs reserve none of this host's memory or CPU. With `memory_budget` a host takes jobs until their memory costs fill it, the same cost a job reserves here: its `[[cost]]` `mem`, else the p90 of its learned peaks plus 15%, else `default_job_mem`, plus `runner_overhead`. Two 7 GiB jobs never land together on a 12 GiB budget, while several small ones fill the gaps. `max_concurrent` caps the job count on top (no cap with a `memory_budget`) |
+| Sizing | The host's agent reports its RAM and CPUs on each probe. With no `max_concurrent`, `memory_budget` or `keep_free` it takes one job per CPU and its RAM less 15% (at least 2 GiB); `keep_free` sets that reserve instead. A `memory_budget` larger than the RAM less the reserve is cut to it and logged (`remote host sized down`). Until the host reports (an older agent), an unsized host takes 2 jobs. Status shows the budget in force |
 | Fairness | Once a job that could go to a host has waited past `reserve_after` without room there, only light jobs (`light_threshold`) may take that host before it, so small jobs cannot keep a heavy one off for good. A job bigger than the whole budget runs there alone |
 | Limits | The budget is planned memory, not a cgroup cap. GitHub gives a lane's job to any idle runner of its scale set and host runners have no job hook to hold one back, so a runner can take a heavier job than it was started for; the host then counts the heavier job, logs `remote host over its memory budget` when that overshoots, and takes no more until it fits again. Leave some RAM (and swap) outside the budget for that. `runner-warden status` shows each host's reserved memory of its budget |
 | Per job | Ephemeral JIT runner with its Docker proxy, caches (`[[cache]]` paths, created there) and per-job image (falls back to the default when the host cannot pull it). No job hooks, no persistent containers |
@@ -325,6 +328,8 @@ The slice's `MemoryMax` is the backstop: a job that exceeds its estimate is OOM-
 One pass reclaims Docker disk on this host, when the Docker disk reaches `image_gc.high_watermark_percent` or every `image_gc.interval`. It is safe while jobs run: nothing a container uses (running or stopped) is ever removed, and no removal is forced.
 
 `runner-warden cleanup` runs the same pass on request and shows what it would remove first. It also runs it on each `[[linux.host]]`, by the same rules (`image_gc.unused_for`, the runner image kept), which the automatic pass does not cover. Volumes are offered only when `volume_gc` is on, and start unticked.
+
+A restart never cuts a requested cleanup short. A config sync or token renewal waits up to 30 minutes for running cleanups (`runner-warden cleanup`, `mac cleanup`, or the cloud Storage page). `update`, `host add` and `setup` also wait before they restart the service. A plain `systemctl stop` or `restart` waits up to 40 seconds, inside the unit's stop timeout. While a restart waits, new cleanups are refused with a message to try again.
 
 | Reclaimed | Only when | Setting |
 |---|---|---|

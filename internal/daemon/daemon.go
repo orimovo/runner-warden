@@ -41,6 +41,7 @@ type Daemon struct {
 	cloud   *cloudlink.Agent // runner-warden Cloud; idle until linked
 	started func()
 	restart context.CancelCauseFunc
+	ops     ops // operations a restart in place waits for
 	phase   string // what Run is doing before it takes jobs; "" once running
 	cfg     *config.Config
 	log     *slog.Logger
@@ -109,6 +110,11 @@ type adopter interface {
 type linuxHosts interface {
 	IsUp(name string) bool // never blocks
 	HostsUp() map[string]bool
+}
+
+// hostSizer reports a remote host's memory and logical CPUs; it never blocks.
+type hostSizer interface {
+	HostSize(name string) (mem int64, cpus int)
 }
 
 // persistentReporter is implemented by backends whose jobs can leave
@@ -273,8 +279,14 @@ func New(o Options) (*Daemon, error) {
 	var pools []linuxHosts
 	if lh, ok := d.backends[core.Linux].(linuxHosts); ok {
 		pools = append(pools, lh)
+		sz, _ := lh.(hostSizer)
 		for _, h := range c.Linux.Hosts {
-			so.LinuxHosts = append(so.LinuxHosts, scheduler.RemoteHost{Name: h.Name, OS: core.Linux, Slots: h.MaxConcurrent, Mem: int64(h.MemoryBudget), Serves: h.Serves})
+			rh := scheduler.RemoteHost{Name: h.Name, OS: core.Linux, Slots: h.MaxConcurrent, Mem: int64(h.MemoryBudget), KeepFree: int64(h.KeepFree), Serves: h.Serves}
+			if sz != nil {
+				name := h.Name
+				rh.Size = func() (int64, int) { return sz.HostSize(name) }
+			}
+			so.LinuxHosts = append(so.LinuxHosts, rh)
 		}
 	}
 	if mh, ok := d.backends[core.MacOS].(linuxHosts); ok {
@@ -318,9 +330,19 @@ func (d *Daemon) Close() error { return d.store.Close() }
 
 // Run starts everything and blocks until ctx is cancelled. Cancelling drains:
 // running jobs keep going in their containers and are adopted next start.
-func (d *Daemon) Run(ctx context.Context) error {
-	ctx, cancel := context.WithCancelCause(ctx)
+func (d *Daemon) Run(parent context.Context) error {
+	// Components stop only after a stop (parent ending) has waited for
+	// operations such as a cleanup, so those are not cut short.
+	ctx, cancel := context.WithCancelCause(context.WithoutCancel(parent))
 	defer cancel(nil)
+	go func() { //nolint:gosec // the wait must outlive parent: that is the point
+		select {
+		case <-parent.Done():
+			d.waitOps(context.WithoutCancel(parent), "stop", stopOpsWait)
+			cancel(context.Cause(parent))
+		case <-ctx.Done():
+		}
+	}()
 	d.mu.Lock()
 	d.restart = cancel
 	d.mu.Unlock()
@@ -380,6 +402,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		return fail(fmt.Errorf("restore: %w", err))
 	}
 	phaseDone("restore")
+	d.rememberJobs()
 	d.setStarting("")
 	// Runners that died while we were down are removed once jobs flow:
 	// nothing waits on them, and each takes a backend and a GitHub call.
@@ -419,12 +442,30 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.hooks.Close()
 	wg.Wait()
 	d.sched.Wait()
+	d.saveWaitingJobs()
 	if errors.Is(context.Cause(ctx), ErrRestart) {
 		d.log.Info("daemon stopped to restart in place", "reason", context.Cause(ctx).Error())
 		return ErrRestart
 	}
 	d.log.Info("daemon stopped")
 	return nil
+}
+
+// rememberJobs gives the scheduler the jobs that were waiting at shutdown.
+func (d *Daemon) rememberJobs() {
+	jobs, err := d.store.TakeWaitingJobs()
+	if err != nil {
+		d.log.Warn("reading waiting jobs failed", "error", err.Error())
+		return
+	}
+	d.sched.Remember(jobs)
+}
+
+// saveWaitingJobs keeps the waiting jobs for the next start.
+func (d *Daemon) saveWaitingJobs() {
+	if err := d.store.SaveWaitingJobs(d.sched.Waiting()); err != nil {
+		d.log.Warn("saving waiting jobs failed", "error", err.Error())
+	}
 }
 
 // setStarting records what the daemon is doing before it takes jobs; ""
@@ -441,21 +482,69 @@ func (d *Daemon) startingPhase() string {
 	return d.phase
 }
 
+// stopOpsWait is how long a stop waits for operations: under the unit's
+// TimeoutStopSec (60s), leaving time to stop.
+const stopOpsWait = 40 * time.Second
+
 // ErrRestart ends Run when the daemon asked to be started again in place
 // (a new config was applied). Running jobs keep going, as on any stop.
 var ErrRestart = errors.New("restart requested")
 
 // RequestRestart drains and ends Run with ErrRestart, after a moment so a
-// control request that caused it gets its answer first.
+// control request that caused it gets its answer first. It first waits, up
+// to opsWaitMax, for operations such as a cleanup to finish, and refuses new
+// ones meanwhile.
 func (d *Daemon) RequestRestart(reason string) {
 	time.AfterFunc(time.Second, func() {
+		d.waitOps(context.Background(), reason, opsWaitMax)
 		d.mu.Lock()
 		cancel := d.restart
 		d.mu.Unlock()
 		if cancel != nil {
 			cancel(fmt.Errorf("%w: %s", ErrRestart, reason))
+		} else {
+			d.ops.resume()
 		}
 	})
+}
+
+// waitOps refuses new operations and waits up to limit for running ones (or
+// until ctx ends). It returns what was running and whether it all finished.
+// The caller resumes operations if the restart does not happen.
+func (d *Daemon) waitOps(ctx context.Context, reason string, limit time.Duration) (names []string, finished bool) {
+	names, idle := d.ops.drain()
+	if idle == nil {
+		return nil, true
+	}
+	d.log.Info("restart waits for operations to finish", "reason", reason, "operations", names)
+	t := time.NewTimer(limit)
+	defer t.Stop()
+	select {
+	case <-idle:
+		d.log.Info("operations finished; restarting", "reason", reason)
+		return names, true
+	case <-t.C:
+	case <-ctx.Done():
+	}
+	d.log.Warn("operations still running; restarting anyway", "reason", reason, "operations", names)
+	return names, false
+}
+
+// quiesceLease is how long a quiesce keeps new operations refused: long
+// enough for the restart that asked for it, short enough that a restart
+// that never comes leaves the service taking cleanups again.
+const quiesceLease = 3 * time.Minute
+
+// quiesce serves a restart from outside (update, host add, setup): it
+// waits for running operations and refuses new ones for quiesceLease.
+func (d *Daemon) quiesce(ctx context.Context, req hookapi.QuiesceRequest) hookapi.QuiesceResponse {
+	wait := time.Duration(req.WaitSeconds) * time.Second
+	if wait <= 0 || wait > opsWaitMax {
+		wait = opsWaitMax
+	}
+	names, finished := d.waitOps(ctx, req.Reason, wait)
+	time.AfterFunc(quiesceLease, d.ops.resume)
+	return hookapi.QuiesceResponse{Operations: names, TimedOut: !finished}
 }
 
 // HostIDFile records the host id for CLI commands that run beside the daemon.

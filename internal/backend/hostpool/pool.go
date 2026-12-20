@@ -112,6 +112,18 @@ func (p *Pool) IsUp(name string) bool {
 	return !ok || a.Accepting()
 }
 
+// sizer is a member that knows its machine's memory and logical CPUs.
+type sizer interface{ Size() (mem int64, cpus int) }
+
+// HostSize is a host's memory and logical CPUs as last reported; 0 = not
+// known. It never blocks.
+func (p *Pool) HostSize(name string) (mem int64, cpus int) {
+	if s, ok := p.hosts[name].(sizer); ok {
+		return s.Size()
+	}
+	return 0, 0
+}
+
 // cleaner is a member that can run its idle cleanup on request.
 type cleaner interface {
 	CleanupNow(ctx context.Context, dry bool, wait time.Duration) core.HostCleanup
