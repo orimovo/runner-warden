@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -57,6 +58,11 @@ func (h *Host) ensureSetup(ctx context.Context) error {
 		r, _ := h.repairs.Get(name, core.StepMacSetup)
 		return fmt.Errorf("%s (retried at %s)", r.Error, r.NextTry.Format(time.RFC3339))
 	}
+	end, ok := h.cfg.Guard.Begin("macos setup")
+	if !ok {
+		return errors.New("macos setup: waiting for a restart")
+	}
+	defer end()
 	h.repairs.Start(name, core.MacOS, core.StepMacSetup)
 	ctx, cancel := context.WithTimeout(ctx, setupTimeout)
 	defer cancel()

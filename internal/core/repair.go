@@ -29,3 +29,21 @@ type Repair struct {
 	LastTry  time.Time `json:"last_try,omitzero"`
 	NextTry  time.Time `json:"next_try,omitzero"` // set while failed
 }
+
+// OpGuard starts an operation that a restart in place must wait for (an
+// install, a VM start) and returns the func that ends it. It refuses with an
+// error while a restart is waiting; the caller then skips the work and tries
+// again on its next pass. A nil OpGuard tracks nothing.
+type OpGuard func(name string) (end func(), err error)
+
+// Begin runs g, or returns a no-op end when g is nil.
+func (g OpGuard) Begin(name string) (end func(), ok bool) {
+	if g == nil {
+		return func() {}, true
+	}
+	end, err := g(name)
+	if err != nil {
+		return nil, false
+	}
+	return end, true
+}

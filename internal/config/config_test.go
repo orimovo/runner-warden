@@ -165,7 +165,7 @@ func TestLinuxHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := c.Linux.Hosts[0]
-	if h.SSHAddr() != "pc.tail:22" || h.SSHUser != "root" || h.MaxConcurrent != 2 || h.Binary != "/usr/local/bin/runner-warden" {
+	if h.SSHAddr() != "pc.tail:22" || h.SSHUser != "root" || h.MaxConcurrent != 0 || h.MemoryBudget != 0 || h.Binary != "/usr/local/bin/runner-warden" {
 		t.Fatalf("defaults %+v", h)
 	}
 	if c.Linux.SSHKeyFile != c.Windows.SSHKeyFile || !h.Serves(core.Target{Owner: "o", Repo: "r"}) || h.Serves(core.Target{Owner: "x"}) {
@@ -179,13 +179,15 @@ func TestLinuxHosts(t *testing.T) {
 		t.Fatalf("a memory budget leaves jobs uncapped: %+v", h)
 	}
 	for name, s := range map[string]string{
-		"neg memory": "[[linux.host]]\nname=\"pc\"\naddress=\"pc\"\ntargets=[\"*\"]\nmemory_budget=\"-1GiB\"\n",
-		"no address": "[[linux.host]]\nname=\"pc\"\ntargets=[\"*\"]\n",
-		"no targets": "[[linux.host]]\nname=\"pc\"\naddress=\"pc\"\n",
-		"bad binary": "[[linux.host]]\nname=\"pc\"\naddress=\"pc\"\ntargets=[\"*\"]\nbinary=\"rw; rm\"\n",
-		"neg slots":  "[[linux.host]]\nname=\"pc\"\naddress=\"pc\"\ntargets=[\"*\"]\nmax_concurrent=-1\n",
-		"dup name":   "[[linux.host]]\nname=\"pc\"\naddress=\"pc\"\ntargets=[\"*\"]\n[[linux.host]]\nname=\"pc\"\naddress=\"pc2\"\ntargets=[\"*\"]\n",
-		"bad name":   "[[linux.host]]\nname=\"PC\"\naddress=\"pc\"\ntargets=[\"*\"]\n",
+		"neg memory":           "[[linux.host]]\nname=\"pc\"\naddress=\"pc\"\ntargets=[\"*\"]\nmemory_budget=\"-1GiB\"\n",
+		"neg keep free":        "[[linux.host]]\nname=\"pc\"\naddress=\"pc\"\ntargets=[\"*\"]\nkeep_free=\"-1GiB\"\n",
+		"keep free and budget": "[[linux.host]]\nname=\"pc\"\naddress=\"pc\"\ntargets=[\"*\"]\nkeep_free=\"6GiB\"\nmemory_budget=\"9GiB\"\n",
+		"no address":           "[[linux.host]]\nname=\"pc\"\ntargets=[\"*\"]\n",
+		"no targets":           "[[linux.host]]\nname=\"pc\"\naddress=\"pc\"\n",
+		"bad binary":           "[[linux.host]]\nname=\"pc\"\naddress=\"pc\"\ntargets=[\"*\"]\nbinary=\"rw; rm\"\n",
+		"neg slots":            "[[linux.host]]\nname=\"pc\"\naddress=\"pc\"\ntargets=[\"*\"]\nmax_concurrent=-1\n",
+		"dup name":             "[[linux.host]]\nname=\"pc\"\naddress=\"pc\"\ntargets=[\"*\"]\n[[linux.host]]\nname=\"pc\"\naddress=\"pc2\"\ntargets=[\"*\"]\n",
+		"bad name":             "[[linux.host]]\nname=\"PC\"\naddress=\"pc\"\ntargets=[\"*\"]\n",
 	} {
 		if _, err := Load(write(t, base+s)); err == nil {
 			t.Errorf("%s: expected error", name)

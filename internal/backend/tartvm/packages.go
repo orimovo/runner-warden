@@ -74,6 +74,11 @@ func (h *Host) ensurePackages(ctx context.Context, names []string) {
 	if len(want) == 0 {
 		return
 	}
+	end, ok := h.cfg.Guard.Begin("mac packages")
+	if !ok {
+		return // a restart is waiting; the job installs them itself
+	}
+	defer end()
 	ctx, cancel := context.WithTimeout(ctx, packagesTimeout)
 	defer cancel()
 	out, err := h.guest(ctx, h.packagesScript(want))

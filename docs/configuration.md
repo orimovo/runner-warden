@@ -107,8 +107,10 @@ name = "pc-wsl"
 address = "pc.example.ts.net"    # host or host:port (default 22)
 ssh_user = "me"                  # default root; key: linux.ssh_key_file (default windows.ssh_key_file)
 exec = "wsl -d Ubuntu -u root --"  # runs commands as root there; default "sudo -n"
-memory_budget = "28GiB"          # memory its jobs may use: it takes as many as fit by their memory cost
-# max_concurrent = 4             # optional job cap on top; default 2 without memory_budget, none with it
+# Leave all three out and the host sizes itself: one job per CPU, its RAM less 15% (at least 2 GiB).
+keep_free = "6GiB"               # or: RAM kept for the machine's own use; jobs get the rest it reports
+# memory_budget = "28GiB"        # or: memory its jobs may use (cut to the RAM less what it keeps free)
+# max_concurrent = 4             # optional job cap on top; one per CPU when sized from keep_free or nothing
 targets = ["my-org"]
 
 [macos]                          # macOS jobs, in tart VMs on separate Macs
@@ -200,7 +202,7 @@ Every question has a flag (`--kind --address --user --name --targets --distro --
 
 ## Self-setup and repair
 
-runner-warden sets linked machines up and mends what is known to break by itself, so nobody signs in to fix a host. Each step's state is in `runner-warden status` (a `SETUP` table of steps not done, with the error and the next retry) and in the status sent to the cloud (`repairs`). A failed step is retried after 1 minute, doubling to 1 hour; a machine that does not answer leaves its step pending.
+runner-warden sets linked machines up and mends what is known to break by itself, so nobody signs in to fix a host. Each step's state is in `runner-warden status` (a `SETUP` table of steps not done, with the error and the next retry) and in the status sent to the cloud (`repairs`). A failed step is retried after 1 minute, doubling to 1 hour; a machine that does not answer leaves its step pending. Every step that installs something or starts a VM is an operation a restart in place waits for, and none starts while a restart is waiting.
 
 | Machine | Step | When | What it does |
 |---|---|---|---|
@@ -219,7 +221,8 @@ A `[[linux.host]]` takes Linux jobs this host cannot fit. It runs the same Docke
 |---|---|
 | Needs | SSH to the machine, Docker Engine and systemd there, root through `exec`. runner-warden installs its own binary at `binary` (default `/usr/local/bin/runner-warden`) and replaces it after every update |
 | Routing | This host first. A job goes to a host only when this host's memory or CPU budget (or `max_runners`) cannot fit it, a reachable host serving its target has room for it, and its rule is not `local`. Hosts are tried in config order |
-| Budget | Host jobs reserve none of this host's memory or CPU. With `memory_budget` a host takes jobs until their memory costs fill it, the same cost a job reserves here: its `[[cost]]` `mem`, else the p90 of its learned peaks plus 15%, else `default_job_mem`, plus `runner_overhead`. Two 7 GiB jobs never land together on a 12 GiB budget, while several small ones fill the gaps. `max_concurrent` caps the job count on top (default 2 without a budget, no cap with one) |
+| Budget | Host jobs reserve none of this host's memory or CPU. With `memory_budget` a host takes jobs until their memory costs fill it, the same cost a job reserves here: its `[[cost]]` `mem`, else the p90 of its learned peaks plus 15%, else `default_job_mem`, plus `runner_overhead`. Two 7 GiB jobs never land together on a 12 GiB budget, while several small ones fill the gaps. `max_concurrent` caps the job count on top (no cap with a `memory_budget`) |
+| Sizing | The host's agent reports its RAM and CPUs on each probe. With no `max_concurrent`, `memory_budget` or `keep_free` it takes one job per CPU and its RAM less 15% (at least 2 GiB); `keep_free` sets that reserve instead. A `memory_budget` larger than the RAM less the reserve is cut to it and logged (`remote host sized down`). Until the host reports (an older agent), an unsized host takes 2 jobs. Status shows the budget in force |
 | Fairness | Once a job that could go to a host has waited past `reserve_after` without room there, only light jobs (`light_threshold`) may take that host before it, so small jobs cannot keep a heavy one off for good. A job bigger than the whole budget runs there alone |
 | Limits | The budget is planned memory, not a cgroup cap. GitHub gives a lane's job to any idle runner of its scale set and host runners have no job hook to hold one back, so a runner can take a heavier job than it was started for; the host then counts the heavier job, logs `remote host over its memory budget` when that overshoots, and takes no more until it fits again. Leave some RAM (and swap) outside the budget for that. `runner-warden status` shows each host's reserved memory of its budget |
 | Per job | Ephemeral JIT runner with its Docker proxy, caches (`[[cache]]` paths, created there) and per-job image (falls back to the default when the host cannot pull it). No job hooks, no persistent containers |
@@ -254,7 +257,7 @@ A `[[macos.host]]` runs macOS jobs in a tart VM on another Mac, one at a time. W
 | Free space | Before each job, the guest's data volume and the Mac's tart storage (`$TART_HOME`, default `~/.tart`) are checked against `min_guest_free` and `min_host_free`. If either is short, the guest's rebuildable caches are cleared and the tool cache trimmed to its target, then both are checked again. If space is still short the host is paused: it takes no jobs, `status` shows it `PAUSED (disk)` and names the filesystem, and it resumes once a check (every minute while paused) finds room. Guest and host free space are reported separately, since freeing space in the guest does not always give it back to the Mac |
 | Abandoned runners | Every 5 minutes, a runner dir with no runner-warden job, no running launchd job or process and older than 10 minutes (left by a failed cleanup or a restart) is removed |
 | Slot | Cleanup and trimming hold the Mac's slot: a job never starts while they run |
-| Watching | `runner-warden status` shows each Mac's guest and host free space, its tool cache against the budget and the unused VMs. `runner-warden logs -f --grep 'mac '` follows each pre-job disk check, trims, cache clears, pauses and abandoned dirs as they happen |
+| Watching | `runner-warden status` shows each Mac's guest and host free space, its tool cache against the budget, the guest caches' size (measured with `du` at each check), its tart VMs and the unused ones (delete those with `runner-warden cleanup` or on the cloud's Storage page, after typing the name). `runner-warden logs -f --grep 'mac '` follows each pre-job disk check, trims, cache clears, pauses and abandoned dirs as they happen |
 | On request | `runner-warden cleanup [host]` lists what can go on every host (this one, linked Linux hosts, Macs, Windows) and lets you pick; on a Mac it is the cleanup below, run now. `runner-warden mac cleanup [host]`, kept for scripts, runs the Mac part: holds the slot, removes abandoned runner dirs, clears the guest's rebuildable caches, trims the tool cache to `tool_cache_target` (pinned tools stay) and prints guest and host free space before and after. `--dry-run` only shows what it would remove; `--wait 30m` waits for a running job instead of refusing |
 | Other VMs | Stopped tart VMs other than `vm`, and cached images, are listed in `status` with their allocated size (clones can share some of it). runner-warden never deletes one on its own, since it can't tell whether a VM is still a template. `runner-warden cleanup` lists each one unticked; tick it and type its name to delete it (without a terminal: `--delete <name>`). It is checked again just before: only a VM still stopped and unused here is deleted |
 
@@ -325,6 +328,8 @@ The slice's `MemoryMax` is the backstop: a job that exceeds its estimate is OOM-
 One pass reclaims Docker disk on this host, when the Docker disk reaches `image_gc.high_watermark_percent` or every `image_gc.interval`. It is safe while jobs run: nothing a container uses (running or stopped) is ever removed, and no removal is forced.
 
 `runner-warden cleanup` runs the same pass on request and shows what it would remove first. It also runs it on each `[[linux.host]]`, by the same rules (`image_gc.unused_for`, the runner image kept), which the automatic pass does not cover. Volumes are offered only when `volume_gc` is on, and start unticked.
+
+A restart never cuts a requested cleanup short. A config sync or token renewal waits up to 30 minutes for running cleanups (`runner-warden cleanup`, `mac cleanup`, or the cloud Storage page). `update`, `host add` and `setup` also wait before they restart the service. A plain `systemctl stop` or `restart` waits up to 40 seconds, inside the unit's stop timeout. While a restart waits, new cleanups are refused with a message to try again.
 
 | Reclaimed | Only when | Setting |
 |---|---|---|

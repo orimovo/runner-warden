@@ -255,6 +255,11 @@ func (p *Pool) ensureTools(ctx context.Context, v config.WindowsVM, names []stri
 	if len(want) == 0 {
 		return
 	}
+	end, ok := p.cfg.Guard.Begin("windows repo tools")
+	if !ok {
+		return // a restart is waiting; the job installs them itself
+	}
+	defer end()
 	installed, err := p.runPackages(ctx, v, want)
 	failed := map[string]bool{}
 	if err != nil {

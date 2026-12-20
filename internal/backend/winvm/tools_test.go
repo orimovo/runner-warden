@@ -2,6 +2,7 @@ package winvm
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -76,5 +77,36 @@ func TestRepoToolFailureIsRetriedAtNextJob(t *testing.T) {
 	f.pool.ensureTools(context.Background(), v, []string{"Kitware.CMake"})
 	if runs != 2 {
 		t.Fatalf("a failed tool is tried again: %d", runs)
+	}
+}
+
+func TestRepoToolsAreGuarded(t *testing.T) {
+	f := newHostFixture(t)
+	f.pool.cfg.Windows.Packages = []config.WindowsPackage{{ID: "Kitware.CMake", OnDemand: true}}
+	f.setUp("pc", time.Now())
+	runs := 0
+	f.ex.handler = func(s, _ string) (string, string, int, error) {
+		if strings.Contains(s, "Invoke-Winget @('list'") {
+			runs++
+			return "installed Kitware.CMake\n", "", 0, nil
+		}
+		return defaultGuest(s)
+	}
+	refuse := true
+	f.pool.SetGuard(func(string) (func(), error) {
+		if refuse {
+			return nil, errors.New("restarting")
+		}
+		return func() {}, nil
+	})
+	v := f.pool.vms["pc"]
+	f.pool.ensureTools(context.Background(), v, []string{"Kitware.CMake"})
+	if runs != 0 {
+		t.Fatal("no install while a restart waits")
+	}
+	refuse = false
+	f.pool.ensureTools(context.Background(), v, []string{"Kitware.CMake"})
+	if runs != 1 {
+		t.Fatalf("installed once the restart is done: %d", runs)
 	}
 }

@@ -2,6 +2,7 @@ package tartvm
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -94,5 +95,32 @@ func TestStartInstallsRepoTools(t *testing.T) {
 		if strings.Contains(c.stdin, "brew install rustup") {
 			t.Fatal("an on_demand package is only for repos that name it")
 		}
+	}
+}
+
+// Package installs are an operation a restart waits for; while one waits
+// the job starts without them.
+func TestPackagesAreGuarded(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	f := &fakeMac{guestAt: now, version: "2.400.0"}
+	h := newTestHost(t, f, now)
+	h.cfg.Packages = []config.MacPackage{{Name: "rustup", Check: "~/.cargo/bin/rustup", Script: "brew install rustup"}}
+	refuse := true
+	var began []string
+	h.cfg.Guard = func(name string) (func(), error) {
+		if refuse {
+			return nil, errors.New("restarting")
+		}
+		began = append(began, name)
+		return func() {}, nil
+	}
+	h.ensurePackages(context.Background(), nil)
+	if len(f.calls) != 0 {
+		t.Fatal("no install while a restart waits")
+	}
+	refuse = false
+	h.ensurePackages(context.Background(), nil)
+	if len(f.calls) != 1 || len(began) != 1 || began[0] != "mac packages" {
+		t.Fatalf("installed under the guard: %v %d", began, len(f.calls))
 	}
 }

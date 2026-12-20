@@ -97,7 +97,7 @@ func (s *Scheduler) memberReady(m SharedMember) bool {
 		if s.fitsHere(r) {
 			continue
 		}
-		for _, h := range s.o.LinuxHosts {
+		for _, h := range s.linuxHosts() {
 			if h.Name == m.Name && s.hostFree(h, r) && !s.hostHeld(h, r) {
 				return true
 			}

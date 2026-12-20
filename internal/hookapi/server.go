@@ -32,6 +32,7 @@ const (
 	PathMacCleanup   = "/v1/macos/cleanup"
 	PathUpdate       = "/v1/update"
 	PathCleanup      = "/v1/cleanup"
+	PathQuiesce      = "/v1/quiesce"
 )
 
 // HookSocketName is the socket file inside a runner's hook directory.
@@ -54,6 +55,8 @@ type Handlers struct {
 	MacCleanup    func(ctx context.Context, req MacCleanupRequest) MacCleanupResponse
 	Update        func(ctx context.Context, req UpdateRequest) UpdateResponse
 	Cleanup       func(ctx context.Context, req CleanupRequest) CleanupResponse
+	// Quiesce waits for operations a restart would cut short, before one.
+	Quiesce func(ctx context.Context, req QuiesceRequest) QuiesceResponse
 	// ConfigSync and ConfigSource serve config sync (configsync.go).
 	ConfigSync   func(ctx context.Context, req configsync.SyncRequest) configsync.Status
 	ConfigSource func(ctx context.Context, req configsync.LinkRequest) configsync.LinkResponse
@@ -78,6 +81,20 @@ type CleanupRequest struct {
 type CleanupResponse struct {
 	Hosts []core.CleanupHost `json:"hosts,omitempty"`
 	Error string             `json:"error,omitempty"`
+}
+
+// QuiesceRequest is the body of POST /v1/quiesce: wait for operations such
+// as a cleanup to finish, and take no new ones for a while, before a
+// restart.
+type QuiesceRequest struct {
+	Reason      string `json:"reason"`
+	WaitSeconds int    `json:"wait_seconds,omitempty"` // 0 = the service's limit
+}
+
+// QuiesceResponse names what was running and whether it all finished.
+type QuiesceResponse struct {
+	Operations []string `json:"operations,omitempty"`
+	TimedOut   bool     `json:"timed_out,omitempty"`
 }
 
 // UpdateRequest is the body of POST /v1/update: install a release of
@@ -167,6 +184,17 @@ func NewControlServer(h Handlers) *http.Server {
 			return
 		}
 		reply(w, h.Cleanup(r.Context(), req), nil)
+	})
+	mux.HandleFunc("POST "+PathQuiesce, func(w http.ResponseWriter, r *http.Request) {
+		var req QuiesceRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		if h.Quiesce == nil {
+			http.Error(w, "not implemented", http.StatusNotImplemented)
+			return
+		}
+		reply(w, h.Quiesce(r.Context(), req), nil)
 	})
 	mux.HandleFunc("POST "+PathUpdate, func(w http.ResponseWriter, r *http.Request) {
 		var req UpdateRequest

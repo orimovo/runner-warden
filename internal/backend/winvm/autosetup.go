@@ -103,3 +103,7 @@ func (p *Pool) AutoSetupHost(ctx context.Context, name string) error {
 // Repairs is every self-setup step tried on a VM or host since the service
 // started, with its state and last error.
 func (p *Pool) Repairs() []core.Repair { return p.repairs.List() }
+
+// SetGuard makes the installs a job's repo asks for operations a restart
+// waits for. Call it before the pool serves jobs.
+func (p *Pool) SetGuard(g core.OpGuard) { p.cfg.Guard = g }

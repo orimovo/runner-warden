@@ -86,6 +86,10 @@ type Config struct {
 	// the dockurr auto-logon session) or S4U.
 	TaskLogon string
 
+	// Guard tracks the installs a job's repo asks for (tools.windows) so a
+	// restart waits for them; nil tracks nothing.
+	Guard core.OpGuard
+
 	HTTPClient *http.Client // runner version lookup
 	ReleaseAPI string       // default https://api.github.com/repos/actions/runner/releases/latest
 	Log        *slog.Logger
@@ -133,6 +137,7 @@ type Pool struct {
 	toolsAt    map[string]map[string]time.Time // vm -> package id -> last found or installed for a repo
 	rust       toolchain.Machines
 	rustPruned map[string]time.Time // vm -> last toolchain prune
+	diskUse    map[string]DiskUse   // vm -> last DiskUse measurement
 	lastActive map[string]time.Time
 	runners    map[string]*runnerRec
 	// held are job slots promised to runners that have not started yet: the

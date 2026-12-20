@@ -65,6 +65,9 @@ type Config struct {
 	// Packages is macos.package: installed in the guest before a job when
 	// their check path is missing (on_demand ones only for repos naming them).
 	Packages []config.MacPackage
+	// Guard tracks starting the VM and running macos.setup so a restart
+	// waits for them; nil tracks nothing.
+	Guard core.OpGuard
 }
 
 // Host drives one Mac's VM. It is up once the guest answered and holds a
@@ -115,7 +118,7 @@ func New(cfg Config) *Host {
 	rp.Now = cfg.Now
 	return &Host{cfg: cfg, log: cfg.Log, version: strings.TrimPrefix(cfg.RunnerVersion, "v"),
 		active: map[string]bool{}, reported: map[string]bool{}, repairs: rp,
-		disk: core.HostDisk{Host: cfg.Name, Machine: cfg.Machine, GuestFree: -1, HostFree: -1, ToolCache: -1,
+		disk: core.HostDisk{Host: cfg.Name, Machine: cfg.Machine, GuestFree: -1, HostFree: -1, ToolCache: -1, GuestCaches: -1, AbandonedBytes: -1,
 			MinGuestFree: cfg.Disk.MinGuestFree, MinHostFree: cfg.Disk.MinHostFree,
 			ToolCacheMax: cfg.Disk.ToolCacheMax, ToolTarget: cfg.Disk.ToolCacheTarget}}
 }

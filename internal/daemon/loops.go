@@ -565,21 +565,27 @@ func (d *Daemon) windowsPackagesLoop(ctx context.Context) error {
 	for {
 		// A [[windows.host]] that is new or set up with an older baseline
 		// is set up here, so nobody runs `windows host-setup` by hand.
+		// Both can take many minutes: a restart waits for them rather than
+		// cutting an installer off, and none starts while one is waiting.
 		for _, h := range d.win.HostSetupPending() {
-			d.log.Info("setting up windows host", "host", h)
-			if err := d.win.AutoSetupHost(ctx, h); err != nil {
-				d.log.Warn("windows host setup failed", "host", h, "error", err.Error())
-			}
+			d.tracked("windows host setup", func() {
+				d.log.Info("setting up windows host", "host", h)
+				if err := d.win.AutoSetupHost(ctx, h); err != nil {
+					d.log.Warn("windows host setup failed", "host", h, "error", err.Error())
+				}
+			})
 		}
 		for _, vm := range d.win.PackagesPending() {
-			got, err := d.win.EnsurePackages(ctx, vm)
-			if err != nil {
-				d.log.Warn("windows packages failed", "vm", vm, "error", err.Error())
-				continue
-			}
-			if len(got) > 0 {
-				d.log.Info("windows packages installed", "vm", vm, "packages", got)
-			}
+			d.tracked("windows packages", func() {
+				got, err := d.win.EnsurePackages(ctx, vm)
+				if err != nil {
+					d.log.Warn("windows packages failed", "vm", vm, "error", err.Error())
+					return
+				}
+				if len(got) > 0 {
+					d.log.Info("windows packages installed", "vm", vm, "packages", got)
+				}
+			})
 		}
 		d.win.PruneRust(ctx)
 		select {
@@ -588,6 +594,19 @@ func (d *Daemon) windowsPackagesLoop(ctx context.Context) error {
 		case <-t.C:
 		}
 	}
+}
+
+// tracked runs f as an operation a restart in place waits for. While a
+// restart is waiting it does not run f, and reports false: the caller's next
+// pass picks the work up.
+func (d *Daemon) tracked(name string, f func()) bool {
+	end, err := d.ops.begin(name)
+	if err != nil {
+		return false
+	}
+	defer end()
+	f()
+	return true
 }
 
 // RunnerStatus is one runner in the status output.
@@ -715,6 +734,7 @@ func (d *Daemon) handlers() hookapi.Handlers {
 		MacCleanup: d.macCleanup,
 		Update:     d.selfUpdate,
 		Cleanup:    d.cleanup,
+		Quiesce:    d.quiesce,
 		ConfigSync: func(ctx context.Context, req configsync.SyncRequest) configsync.Status {
 			if d.sync == nil {
 				return configsync.Status{Result: configsync.ResultOff}
@@ -906,6 +926,13 @@ func (d *Daemon) macCleanup(ctx context.Context, req hookapi.MacCleanupRequest) 
 	mc, ok := d.backends[core.MacOS].(macCleaner)
 	if !ok {
 		return hookapi.MacCleanupResponse{Error: "no [[macos.host]] is configured"}
+	}
+	if !req.DryRun {
+		end, err := d.ops.begin("mac cleanup")
+		if err != nil {
+			return hookapi.MacCleanupResponse{Error: err.Error()}
+		}
+		defer end()
 	}
 	d.log.Info("mac cleanup requested", "host", req.Host, "dry_run", req.DryRun)
 	hs, err := mc.CleanupNow(ctx, req.Host, req.DryRun, time.Duration(req.WaitSeconds)*time.Second)
