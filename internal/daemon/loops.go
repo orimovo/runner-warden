@@ -699,6 +699,7 @@ func (d *Daemon) handlers() hookapi.Handlers {
 		MacCleanup: d.macCleanup,
 		Update:     d.selfUpdate,
 		Cleanup:    d.cleanup,
+		Quiesce:    d.quiesce,
 		ConfigSync: func(ctx context.Context, req configsync.SyncRequest) configsync.Status {
 			if d.sync == nil {
 				return configsync.Status{Result: configsync.ResultOff}
@@ -884,6 +885,13 @@ func (d *Daemon) macCleanup(ctx context.Context, req hookapi.MacCleanupRequest) 
 	mc, ok := d.backends[core.MacOS].(macCleaner)
 	if !ok {
 		return hookapi.MacCleanupResponse{Error: "no [[macos.host]] is configured"}
+	}
+	if !req.DryRun {
+		end, err := d.ops.begin("mac cleanup")
+		if err != nil {
+			return hookapi.MacCleanupResponse{Error: err.Error()}
+		}
+		defer end()
 	}
 	d.log.Info("mac cleanup requested", "host", req.Host, "dry_run", req.DryRun)
 	hs, err := mc.CleanupNow(ctx, req.Host, req.DryRun, time.Duration(req.WaitSeconds)*time.Second)

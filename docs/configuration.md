@@ -316,6 +316,8 @@ One pass reclaims Docker disk on this host, when the Docker disk reaches `image_
 
 `runner-warden cleanup` runs the same pass on request and shows what it would remove first. It also runs it on each `[[linux.host]]`, by the same rules (`image_gc.unused_for`, the runner image kept), which the automatic pass does not cover. Volumes are offered only when `volume_gc` is on, and start unticked.
 
+A restart never cuts a requested cleanup short. A config sync or token renewal waits up to 30 minutes for running cleanups (`runner-warden cleanup`, `mac cleanup`, or the cloud Storage page). `update`, `host add` and `setup` also wait before they restart the service. A plain `systemctl stop` or `restart` waits up to 40 seconds, inside the unit's stop timeout. While a restart waits, new cleanups are refused with a message to try again.
+
 | Reclaimed | Only when | Setting |
 |---|---|---|
 | Images | No container uses them, not `linux.image`, last pulled or tagged over `unused_for` ago. New pulls are held and running ones awaited first; a pass that sees a pull start stops | `[image_gc]`, on |

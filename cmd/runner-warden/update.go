@@ -121,6 +121,7 @@ func updateCmd() *cobra.Command {
 				if err := exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", unit).Run(); err != nil {
 					continue
 				}
+				waitBeforeRestart(ctx, inst, "update to "+want, out)
 				s := clikit.Spin(ui, "restarting "+unit+" (running jobs move to the new version)")
 				if out2, err := exec.CommandContext(ctx, "systemctl", "restart", unit).CombinedOutput(); err != nil {
 					s.Stop(false, "restart "+unit+" failed")

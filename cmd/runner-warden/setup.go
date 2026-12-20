@@ -590,6 +590,9 @@ func installService(ctx context.Context, inst string, cfgChanged bool) error {
 		}
 	}
 	for _, a := range serviceCommands(inst, unitChanged || cfgChanged) {
+		if a[0] == "restart" {
+			waitBeforeRestart(ctx, inst, "setup", io.Discard)
+		}
 		if out, err := exec.CommandContext(ctx, "systemctl", a...).CombinedOutput(); err != nil {
 			return fmt.Errorf("systemctl %s: %w: %s", strings.Join(a, " "), err, out)
 		}
