@@ -316,10 +316,15 @@ func TestDirectPackagesScriptAndKey(t *testing.T) {
 	sha := strings.Repeat("ab", 32)
 	p := config.WindowsPackage{ID: "rustup", URL: "https://example.test/rustup-init.exe", SHA256: sha, Args: "-y", Check: `%USERPROFILE%\.cargo\bin\rustup.exe`}
 	s := packagesScript([]config.WindowsPackage{p})
-	for _, want := range []string{"url = 'https://example.test/rustup-init.exe'", "sha = '" + sha + "'", "check = '%USERPROFILE%\\.cargo\\bin\\rustup.exe'", "if ($p.url) { Install-Direct $p; continue }", "Get-FileHash"} {
+	for _, want := range []string{"url = 'https://example.test/rustup-init.exe'", "sha = '" + sha + "'", "check = '%USERPROFILE%\\.cargo\\bin\\rustup.exe'", "if ($p.url) { Install-Direct $p; continue }", "Get-FileHash", "$f = Join-Path $d $name"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("script lacks %q", want)
 		}
+	}
+	// rustup-init.exe decides from its own file name whether it is the
+	// installer; saved under any other name it exits 1 as an unknown proxy.
+	if strings.Contains(s, `("rw-pkg-" + $p.id + $ext)`) {
+		t.Error("the installer must keep the file name from its url")
 	}
 	q := p
 	q.SHA256 = strings.Repeat("cd", 32)

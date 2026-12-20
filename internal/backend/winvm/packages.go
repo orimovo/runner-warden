@@ -51,10 +51,16 @@ function Invoke-Winget([string[]]$a) {
 function Install-Direct($p) {
   $check = [Environment]::ExpandEnvironmentVariables($p.check)
   if (Test-Path -LiteralPath $check) { return "present $($p.id)" }
-  $ext = [IO.Path]::GetExtension(([uri]$p.url).AbsolutePath)
-  if ($ext -ne '.msi') { $ext = '.exe' }
-  $f = Join-Path ([IO.Path]::GetTempPath()) ("rw-pkg-" + $p.id + $ext)
+  # Keep the installer's own file name, in a folder of its own: some
+  # installers pick what they do from it (rustup-init.exe renamed is taken
+  # for a rustup proxy and exits 1).
+  $name = [IO.Path]::GetFileName([uri]::UnescapeDataString(([uri]$p.url).AbsolutePath))
+  $ext = [IO.Path]::GetExtension($name)
+  if ($ext -ne '.msi' -and $ext -ne '.exe') { $ext = '.exe'; $name = $p.id + $ext }
+  $d = Join-Path ([IO.Path]::GetTempPath()) ("rw-pkg-" + $p.id)
+  $f = Join-Path $d $name
   try {
+    New-Item -ItemType Directory -Force -Path $d -ErrorAction SilentlyContinue | Out-Null
     try { Invoke-WebRequest -UseBasicParsing -Uri $p.url -OutFile $f -ErrorAction Stop } catch { return "failed $($p.id) download" }
     if ((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash -ne $p.sha) { return "failed $($p.id) sha256-mismatch" }
     try {
@@ -71,7 +77,7 @@ function Install-Direct($p) {
     if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 3010) { return "failed $($p.id) exit-$($proc.ExitCode)" }
     if (-not (Test-Path -LiteralPath $check)) { return "failed $($p.id) check-missing" }
     return "installed $($p.id)"
-  } finally { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+  } finally { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
 }
 foreach ($p in $pkgs) {
   if ($p.url) { Install-Direct $p; continue }
