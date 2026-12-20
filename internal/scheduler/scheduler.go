@@ -130,6 +130,9 @@ type Scheduler struct {
 	drain   bool
 	fx      []func(context.Context)
 	wg      sync.WaitGroup
+
+	// sizeWarned is the sizing problem last logged per remote host.
+	sizeWarned map[string]string
 }
 
 // New builds a Scheduler.
@@ -1487,10 +1490,30 @@ func (s *Scheduler) pinnedRemote(r *jobRec) bool {
 	return remote
 }
 
+// linuxHosts is the remote hosts with each self-sizing one sized from what
+// its agent last reported.
+func (s *Scheduler) linuxHosts() []RemoteHost {
+	out := make([]RemoteHost, len(s.o.LinuxHosts))
+	for i, h := range s.o.LinuxHosts {
+		var problem string
+		out[i], problem = h.sized()
+		if problem != s.sizeWarned[h.Name] {
+			if s.sizeWarned == nil {
+				s.sizeWarned = map[string]string{}
+			}
+			s.sizeWarned[h.Name] = problem
+			if problem != "" {
+				s.log.warn("remote host sized down", "host", h.Name, "problem", problem, "budget", out[i].Mem)
+			}
+		}
+	}
+	return out
+}
+
 // hostOK reports whether remote host name serves rec's lane and can take
 // rec now.
 func (s *Scheduler) hostOK(name string, rec *jobRec) bool {
-	for _, h := range s.o.LinuxHosts {
+	for _, h := range s.linuxHosts() {
 		if h.Name == name {
 			return s.hostFree(h, rec) && !s.hostHeld(h, rec) && s.shareOK(h.Name)
 		}
@@ -1501,7 +1524,7 @@ func (s *Scheduler) hostOK(name string, rec *jobRec) bool {
 // freeHost is the first reachable remote host, in config order, serving the
 // lane's target that can take rec now, or "".
 func (s *Scheduler) freeHost(rec *jobRec) string {
-	for _, h := range s.o.LinuxHosts {
+	for _, h := range s.linuxHosts() {
 		if s.hostFree(h, rec) && !s.hostHeld(h, rec) && s.shareOK(h.Name) {
 			return h.Name
 		}
@@ -1596,7 +1619,7 @@ func (s *Scheduler) hostHeld(h RemoteHost, rec *jobRec) bool {
 // hold there, in config order.
 func (s *Scheduler) hostUsage() []HostUsage {
 	out := make([]HostUsage, 0, len(s.o.LinuxHosts)+len(s.o.WindowsHosts))
-	for _, h := range s.o.LinuxHosts {
+	for _, h := range s.linuxHosts() {
 		n, mem := s.hostLoad(h.Name)
 		out = append(out, HostUsage{Name: h.Name, OS: hostOS(h), Runners: n, Slots: h.Slots, Reserved: mem, Budget: h.Mem})
 	}
@@ -1640,7 +1663,7 @@ func (s *Scheduler) runnerHost(rr *runnerRec) string {
 // its memory budget: GitHub hands a lane's jobs to any of its idle runners,
 // and a host runner has no job hook to hold a heavier one back.
 func (s *Scheduler) warnHostOver(rr *runnerRec) {
-	for _, h := range s.o.LinuxHosts {
+	for _, h := range s.linuxHosts() {
 		if h.Name != rr.host || h.Mem <= 0 {
 			continue
 		}
@@ -1692,6 +1715,17 @@ func (s *Scheduler) ruleFull(rec *jobRec) bool {
 		}
 	}
 	return n >= rec.ruleMax
+}
+
+// heldBy is the config cap holding a held job back, or "".
+func (s *Scheduler) heldBy(r *jobRec) HeldReason {
+	if _, target := s.canStartRunner(r.lane.Target); !target {
+		return HeldTargetMax
+	}
+	if s.ruleFull(r) {
+		return HeldRuleMax
+	}
+	return ""
 }
 
 // canStartRunner reports room for a runner on this host (max_runners) and
@@ -1909,6 +1943,9 @@ func (s *Scheduler) Snapshot() Status {
 			if r.rr != nil {
 				js.Runner = r.rr.name
 				js.Host = s.runnerHost(r.rr)
+			}
+			if js.State == StateHeld {
+				js.Held = s.heldBy(r)
 			}
 			ls.Jobs = append(ls.Jobs, js)
 		}
