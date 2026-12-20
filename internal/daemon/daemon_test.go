@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -444,5 +445,47 @@ func TestJobConsoleReadsTheRunnersBackend(t *testing.T) {
 	}
 	if _, err := d.jobConsole(context.Background(), "gone"); err == nil {
 		t.Fatal("a runner that is not here")
+	}
+}
+
+// adopt only registers live runners: dead stored ones and unrecorded live
+// ones come back for removal after start, and removeStale removes them.
+func TestAdoptLeavesStaleRunnersForLater(t *testing.T) {
+	b := &fakeBackend{list: []core.Handle{{RunnerName: rGood, BackendID: "c1"}, {RunnerName: rGood2, BackendID: "c2"}}, alive: true}
+	d := testDaemon(t, b, &fakeAPI{})
+	addRec(t, d, rGood, nil)
+	dead := "my-ci-ab12cd34-0000000f"
+	addRec(t, d, dead, nil)
+	stale, err := d.adopt(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, s := range stale {
+		names[s.name] = true
+	}
+	if len(stale) != 2 || !names[dead] || !names[rGood2] {
+		t.Fatalf("stale = %+v, want %s and %s", stale, dead, rGood2)
+	}
+	b.mu.Lock()
+	touched := len(b.cleaned) + len(b.stopped)
+	b.mu.Unlock()
+	if touched != 0 {
+		t.Fatal("adopt removed runners before start")
+	}
+	d.mu.Lock()
+	_, adopted := d.runners[rGood]
+	d.mu.Unlock()
+	if !adopted {
+		t.Fatal("live recorded runner not adopted")
+	}
+	d.removeStale(context.Background(), stale)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !slices.Contains(b.cleaned, dead) || !slices.Contains(b.cleaned, rGood2) {
+		t.Fatalf("cleaned %v, want %s and %s", b.cleaned, dead, rGood2)
+	}
+	if _, ok, _ := d.store.GetRunner(dead); ok {
+		t.Fatal("dead runner's record kept")
 	}
 }
