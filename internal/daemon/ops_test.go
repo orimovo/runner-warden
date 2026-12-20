@@ -69,7 +69,9 @@ func TestWaitOps(t *testing.T) {
 	}
 
 	d = &Daemon{log: slog.New(slog.DiscardHandler)}
-	d.ops.begin("cleanup") // never ends
+	if _, err := d.ops.begin("cleanup"); err != nil { // never ends
+		t.Fatal(err)
+	}
 	start := time.Now()
 	d.waitOps(context.Background(), "config abc", 20*time.Millisecond)
 	if time.Since(start) > time.Second {

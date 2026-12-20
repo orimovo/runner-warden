@@ -324,10 +324,10 @@ func (d *Daemon) Run(parent context.Context) error {
 	// operations such as a cleanup, so those are not cut short.
 	ctx, cancel := context.WithCancelCause(context.WithoutCancel(parent))
 	defer cancel(nil)
-	go func() {
+	go func() { //nolint:gosec // the wait must outlive parent: that is the point
 		select {
 		case <-parent.Done():
-			d.waitOps(context.Background(), "stop", stopOpsWait)
+			d.waitOps(context.WithoutCancel(parent), "stop", stopOpsWait)
 			cancel(context.Cause(parent))
 		case <-ctx.Done():
 		}
@@ -478,16 +478,16 @@ func (d *Daemon) RequestRestart(reason string) {
 	})
 }
 
-// waitOps refuses new operations and waits up to max for running ones (or
+// waitOps refuses new operations and waits up to limit for running ones (or
 // until ctx ends). It returns what was running and whether it all finished.
 // The caller resumes operations if the restart does not happen.
-func (d *Daemon) waitOps(ctx context.Context, reason string, max time.Duration) (names []string, finished bool) {
+func (d *Daemon) waitOps(ctx context.Context, reason string, limit time.Duration) (names []string, finished bool) {
 	names, idle := d.ops.drain()
 	if idle == nil {
 		return nil, true
 	}
 	d.log.Info("restart waits for operations to finish", "reason", reason, "operations", names)
-	t := time.NewTimer(max)
+	t := time.NewTimer(limit)
 	defer t.Stop()
 	select {
 	case <-idle:
