@@ -36,6 +36,7 @@ func newHostFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	p.setupKeys["pc"] = hostSetupKey() // set up already; autosetup_test covers a new host
 	return &fixture{t: t, pool: p, api: api, ex: ex, dir: dir}
 }
 
@@ -171,10 +172,19 @@ func TestEnsurePackages(t *testing.T) {
 		}
 		return defaultGuest(s)
 	}
+	now := time.Now()
+	f.pool.now = func() time.Time { return now }
 	if _, err := f.pool.EnsurePackages(context.Background(), "pc"); err == nil || !f.pool.NeedsPackages("pc") {
 		t.Fatal("a failed install is reported and retried")
 	}
+	if r := f.pool.Repairs(); len(r) != 1 || r[0].State != core.RepairFailed || r[0].Step != core.StepPackages || r[0].Error == "" {
+		t.Fatalf("the failure is shown in status: %+v", r)
+	}
 	fail = false
+	if got, err := f.pool.EnsurePackages(context.Background(), "pc"); got != nil || err != nil || len(f.pool.PackagesPending()) != 0 {
+		t.Fatal("a failed install waits for its backoff")
+	}
+	now = now.Add(2 * time.Minute)
 	got, err := f.pool.EnsurePackages(context.Background(), "pc")
 	if err != nil || len(got) != 1 || f.pool.NeedsPackages("pc") || len(f.pool.PackagesPending()) != 0 {
 		t.Fatalf("%v %v", got, err)
@@ -188,6 +198,24 @@ func TestEnsurePackages(t *testing.T) {
 	}
 	if got, err := f.pool.EnsurePackages(context.Background(), "pc"); err != nil || got != nil {
 		t.Fatal("ensured packages are not re-run")
+	}
+	if r := f.pool.Repairs(); r[0].State != core.RepairOK {
+		t.Fatalf("%+v", r)
+	}
+	// An idle member is checked again later: a package whose check path
+	// went missing is reinstalled.
+	now = now.Add(packagesVerifyEvery)
+	if got := f.pool.PackagesPending(); len(got) != 1 || got[0] != "pc" {
+		t.Fatalf("due its periodic check: %v", got)
+	}
+	n := len(f.ex.calls)
+	if _, err := f.pool.EnsurePackages(context.Background(), "pc"); err != nil || len(f.ex.calls) == n {
+		t.Fatalf("the check ran: %v", err)
+	}
+	// A job that finds no rustup makes the set due again at once.
+	f.pool.recheckPackages("pc")
+	if got := f.pool.PackagesPending(); len(got) != 1 {
+		t.Fatalf("recheck: %v", got)
 	}
 }
 

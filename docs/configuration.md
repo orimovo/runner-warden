@@ -179,7 +179,7 @@ A `[[windows.host]]` runs Windows jobs on another machine, like a VM that is alw
 
 | Aspect | Behaviour |
 |---|---|
-| Setup | `runner-warden windows host-script <host>` prints PowerShell to run once, elevated, on the machine (OpenSSH Server + runner-warden's key). Then `runner-warden windows host-setup <host> [--script tools.ps1]` installs the baseline and runner files |
+| Setup | `runner-warden windows host-script <host>` prints PowerShell to run once, elevated, on the machine (OpenSSH Server + runner-warden's key). The service then installs the baseline and runner files by itself once the host answers, and again after a release changes the baseline ([self-setup](#self-setup-and-repair)). A host takes no job until its first setup succeeds. `runner-warden windows host-setup <host> [--script tools.ps1]` still runs it by hand, e.g. with an extra script |
 | Routing | Free local VMs first, then hosts. A host that does not answer over SSH is skipped and re-checked every minute |
 | Budget | Uses none of this host's memory or CPU and no `max_concurrent` licence |
 | Per job | Ephemeral JIT runner, work dir and its own TEMP wiped, tool cache kept at `<work_dir>\_tool`. With `max_concurrent` > 1 each slot has its own runner install (`<runner_dir>-s<n>`); jobs never sweep each other, and the signed-in user's TEMP is never touched |
@@ -197,6 +197,19 @@ A `[[windows.host]]` runs Windows jobs on another machine, like a VM that is alw
 | `macos` | Turn on Remote Login, add the shown key | picks a running tart VM; guest agent, Xcode, guest uid |
 
 Every question has a flag (`--kind --address --user --name --targets --distro --vm --memory-budget --jobs`); `--yes` takes defaults and accepts fixes, `--no-restart` leaves the restart to you. `runner-warden host list` shows linked machines.
+
+## Self-setup and repair
+
+runner-warden sets linked machines up and mends what is known to break by itself, so nobody signs in to fix a host. Each step's state is in `runner-warden status` (a `SETUP` table of steps not done, with the error and the next retry) and in the status sent to the cloud (`repairs`). A failed step is retried after 1 minute, doubling to 1 hour; a machine that does not answer leaves its step pending.
+
+| Machine | Step | When | What it does |
+|---|---|---|---|
+| `[[windows.host]]` | `host-setup` | New, or set up with an older baseline (recorded in `<state_dir>/windows/<host>/setup.key`) | `windows host-setup`: the baseline and runner files |
+| Windows VM or host | `packages` | `[[windows.package]]` edited, every 30 minutes while idle, or a job found no `rustup` | Installs what is missing |
+| `[[linux.host]]` | `host-setup` | Its Docker backend cannot be prepared | `host add`'s checks with fixes: installs Docker Engine (apt distros). Root through `exec` and systemd are reported, not changed |
+| WSL `[[linux.host]]` | `wsl-keepalive` | Once per service start | Adds the startup task that keeps the distro running if it is missing |
+| `[[macos.host]]` | `vm` | The guest does not answer but the Mac does, and the VM is stopped | Starts it under a launchd agent (`com.orimovo.runner-warden.tart.<vm>`, `KeepAlive`). A running VM whose guest stays silent for 5 minutes, or a missing VM, is a failure |
+| `[[macos.host]]` | `setup` | `[macos] setup` has not run in full in the guest | Runs it |
 
 ## Linux hosts
 
@@ -236,7 +249,7 @@ A `[[macos.host]]` runs macOS jobs in a tart VM on another Mac, one at a time. W
 | Per job | A fresh JIT runner, cloned from a template install in the guest (`~/rw/<instance>/template`, kept at `runner_version`), started as a launchd job in the guest user's GUI session so the login keychain works. Its dir and work dir are removed afterwards; the tool cache (`RUNNER_TOOL_CACHE`, `~/rw/<instance>/_tool`) and caches elsewhere in the guest stay |
 | Clock | The guest clock is synced when it drifts over 30s (a sleeping Mac leaves it behind, and the runner's token then looks expired) |
 | Budget | Uses none of this host's memory or CPU. Waiting macOS jobs never hold back jobs here |
-| Outages | Probed every minute; a sleeping or unreachable Mac takes no jobs. runner-warden does not start the VM |
+| Outages | Probed every minute; a sleeping or unreachable Mac takes no jobs. A stopped VM is started ([self-setup](#self-setup-and-repair)) |
 | Tool cache | With `tool_cache_max` set, after each job (once the VM is idle) runner-warden measures `_tool` per tool version (`_tool/<tool>/<version>`). Over the budget, it removes the least recently used versions until the cache is at `tool_cache_target`, never one matching `tool_cache_pinned` or a repo's [`keep_tools`](#keeping-tools-on-a-mac). A version's last use is recorded outside the cache, from processes running out of it (sampled every 15s during a job) and from paths in the job's runner logs; a version never seen in use counts from when it was installed. The cache is measured again at most every 30 minutes while idle |
 | Free space | Before each job, the guest's data volume and the Mac's tart storage (`$TART_HOME`, default `~/.tart`) are checked against `min_guest_free` and `min_host_free`. If either is short, the guest's rebuildable caches are cleared and the tool cache trimmed to its target, then both are checked again. If space is still short the host is paused: it takes no jobs, `status` shows it `PAUSED (disk)` and names the filesystem, and it resumes once a check (every minute while paused) finds room. Guest and host free space are reported separately, since freeing space in the guest does not always give it back to the Mac |
 | Abandoned runners | Every 5 minutes, a runner dir with no runner-warden job, no running launchd job or process and older than 10 minutes (left by a failed cleanup or a restart) is removed |
@@ -436,9 +449,9 @@ Declare what jobs need; runner-warden installs it, so new machines need nothing 
 | OS | Declare | runner-warden does |
 |---|---|---|
 | Linux | `[[linux.build]] name + packages`, used by `[[cost]] image = "<name>"` | Builds `FROM` the default runner image with the apt packages on first use, on this host and on each `[[linux.host]]`. The tag hashes the base and packages, so an edit means a fresh build and an unchanged one is never rebuilt |
-| Windows | `[[windows.package]] id + override` | Installs, with winget, each package a VM or host doesn't list: every 2 minutes for members that are up, and before a job on a member not yet checked. `override` (installer arguments) only applies at first install |
+| Windows | `[[windows.package]] id + override` | Installs, with winget, each package a VM or host doesn't list: on members that are up, after an edit and every 30 minutes while idle (so a package that went missing is reinstalled), and before a job on a member not yet checked. A failure shows in `status` and is retried with backoff. `override` (installer arguments) only applies at first install |
 | Windows, no winget | `[[windows.package]] id + url + sha256 + args + check` | When `check` doesn't exist: downloads `url`, refuses it unless its SHA-256 is `sha256`, and runs it (`.msi` through `msiexec /i … /qn`) with `args`. Exit 0 or 3010 with `check` then present is installed. Use it where winget can't start: winget is a Store app, and an SSH or S4U task session often gets "Access is denied". A `failed <id> <reason>` log line names `download`, `sha256-mismatch`, `cannot-start`, `exit-<code>` or `check-missing` |
-| macOS | `[macos] setup`, a script | Runs it in each host's guest as the guest user (`zsh -l -e`) when the guest has not run this exact script: a new VM, or after an edit. A hash in `~/rw/<instance>/setup.sha` records the last full run, so a failed run is retried at the next job and between jobs. Its output is in `~/rw/<instance>/setup.log`. Jobs get the guest user's login-shell PATH, so what it installs, or puts on PATH in `~/.zprofile`, is found |
+| macOS | `[macos] setup`, a script | Runs it in each host's guest as the guest user (`zsh -l -e`) when the guest has not run this exact script: a new VM, or after an edit. A hash in `~/rw/<instance>/setup.sha` records the last full run, so a failed run is retried, with backoff (1 minute, doubling to 1 hour), at the next job and between jobs; `status` shows the error. Its output is in `~/rw/<instance>/setup.log`. Jobs get the guest user's login-shell PATH, so what it installs, or puts on PATH in `~/.zprofile`, is found |
 
 ## Automatic caches
 

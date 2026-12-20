@@ -174,3 +174,26 @@ func TestRenderStatusWhileStarting(t *testing.T) {
 		t.Fatalf("%s", b.String())
 	}
 }
+
+// Steps not done are listed with their error; finished ones are left out.
+func TestRenderRepairsListsOnlyOpenSteps(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	var b bytes.Buffer
+	renderRepairs(&b, []core.Repair{
+		{Machine: "upcloud-win-1", OS: core.Windows, Step: core.StepHostSetup, State: core.RepairFailed, Error: "baseline: exit 1", NextTry: now.Add(time.Minute)},
+		{Machine: "mac-ci-1", OS: core.MacOS, Step: core.StepMacSetup, State: core.RepairOK},
+		{Machine: "kyles-pc", OS: core.Windows, Step: core.StepPackages, State: core.RepairPending},
+	}, now)
+	out := b.String()
+	if !strings.Contains(out, "upcloud-win-1") || !strings.Contains(out, "baseline: exit 1") || !strings.Contains(out, "kyles-pc") {
+		t.Fatalf("open steps and their errors are listed:\n%s", out)
+	}
+	if strings.Contains(out, "mac-ci-1") {
+		t.Fatalf("a finished step is not listed:\n%s", out)
+	}
+	b.Reset()
+	renderRepairs(&b, []core.Repair{{Machine: "m", State: core.RepairOK}}, now)
+	if b.Len() != 0 {
+		t.Fatal("nothing open, nothing shown")
+	}
+}

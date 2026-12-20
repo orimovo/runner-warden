@@ -397,6 +397,9 @@ func (p *Pool) SetupHost(ctx context.Context, name, userScript string) error {
 			return fmt.Errorf("user script: %w", err)
 		}
 	}
+	if err := p.recordSetup(name); err != nil {
+		return fmt.Errorf("record setup: %w", err)
+	}
 	p.log.Info("windows host ready", "host", name)
 	return nil
 }

@@ -333,6 +333,7 @@ func renderStatus(out io.Writer, rep daemon.StatusReport) {
 		_ = w.Flush()
 	}
 	renderMacDisks(out, rep.MacDisks)
+	renderRepairs(out, rep.Repairs, time.Now())
 	if len(rep.Persistent) > 0 {
 		fmt.Fprintln(out)
 		w := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
@@ -454,4 +455,38 @@ func dash(s string) string {
 		return "-"
 	}
 	return s
+}
+
+// renderRepairs lists the self-setup steps that are not done: running,
+// waiting for the machine, or failed with the error and when it is retried.
+// Steps that succeeded are left out.
+func renderRepairs(out io.Writer, rs []core.Repair, now time.Time) {
+	var open []core.Repair
+	for _, r := range rs {
+		if r.State != core.RepairOK {
+			open = append(open, r)
+		}
+	}
+	if len(open) == 0 {
+		return
+	}
+	fmt.Fprintln(out)
+	w := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(w, "SETUP\tMACHINE\tSTATE\tDETAIL")
+	for _, r := range open {
+		state, detail := r.State, r.Error
+		switch r.State {
+		case core.RepairFailed:
+			state = "FAILED"
+			if !r.NextTry.IsZero() {
+				detail += " (retry in " + max(r.NextTry.Sub(now), 0).Truncate(time.Second).String() + ")"
+			}
+		case core.RepairPending:
+			if detail == "" {
+				detail = "waiting for the machine to answer"
+			}
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", r.Step, r.Machine, state, dash(detail))
+	}
+	_ = w.Flush()
 }

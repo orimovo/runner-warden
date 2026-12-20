@@ -33,6 +33,7 @@ import (
 
 	"github.com/orimovo/runner-warden/internal/config"
 	"github.com/orimovo/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/repair"
 	"github.com/orimovo/runner-warden/internal/toolchain"
 )
 
@@ -121,11 +122,14 @@ type Pool struct {
 	vms        map[string]config.WindowsVM
 	order      []string
 	up         map[string]bool
-	ready      map[string]bool   // ssh answered since the container started
-	claims     map[string]int    // Pick claims not yet started, per member
-	stopping   map[string]bool   // VMs being stopped: Pick keeps away
-	pkgDone    map[string]string // vm -> packagesKey last ensured
-	pkgMu      sync.Mutex        // one EnsurePackages at a time
+	ready      map[string]bool      // ssh answered since the container started
+	claims     map[string]int       // Pick claims not yet started, per member
+	stopping   map[string]bool      // VMs being stopped: Pick keeps away
+	pkgDone    map[string]string    // vm -> packagesKey last ensured
+	pkgMu      sync.Mutex           // one EnsurePackages at a time
+	pkgChecked map[string]time.Time // vm -> when windows.package was last ensured
+	setupKeys  map[string]string    // host -> hostSetupKey it was last set up with
+	repairs    *repair.Tracker      // self-setup steps per member, shown in status
 	rust       toolchain.Machines
 	rustPruned map[string]time.Time // vm -> last toolchain prune
 	lastActive map[string]time.Time
@@ -227,6 +231,7 @@ func newPool(cfg Config, api dockerAPI, exec func(config.WindowsVM) (Exec, error
 		now: time.Now, sleep: sleepCtx,
 		vms: map[string]config.WindowsVM{}, up: map[string]bool{}, ready: map[string]bool{},
 		claims: map[string]int{}, stopping: map[string]bool{}, lastActive: map[string]time.Time{}, pkgDone: map[string]string{},
+		pkgChecked: map[string]time.Time{}, setupKeys: map[string]string{}, repairs: repair.New(),
 		held: map[string]heldSlot{}, runners: map[string]*runnerRec{}, execs: map[string]Exec{}, logBytes: map[string]int64{}, vmLocks: map[string]*sync.Mutex{},
 		version: cfg.Windows.RunnerVersion,
 	}
@@ -235,6 +240,8 @@ func newPool(cfg Config, api dockerAPI, exec func(config.WindowsVM) (Exec, error
 		p.order = append(p.order, v.Name)
 		p.vmLocks[v.Name] = &sync.Mutex{}
 	}
+	p.repairs.Now = func() time.Time { return p.now() } // tests swap p.now
+	p.loadSetupKeys()
 	return p, nil
 }
 
@@ -408,6 +415,12 @@ func (p *Pool) busyLocked(vm string) bool {
 	return p.claims[vm]+p.runnersOnLocked(vm) >= p.vms[vm].JobSlots()
 }
 
+// unusableLocked reports whether vm can take no job now: busy, or a remote
+// host that has never been set up (it lacks the baseline jobs need).
+func (p *Pool) unusableLocked(vm string) bool {
+	return p.busyLocked(vm) || !p.setUpLocked(vm)
+}
+
 // licencesLocked counts VMs that are up or about to be, except skip.
 func (p *Pool) licencesLocked(skip string) int {
 	n := 0
@@ -433,7 +446,7 @@ func (p *Pool) Pick(target core.Target) (string, bool) {
 	defer p.mu.Unlock()
 	var cold string
 	for _, name := range p.order {
-		if !p.vms[name].Serves(target) || p.busyLocked(name) {
+		if !p.vms[name].Serves(target) || p.unusableLocked(name) {
 			continue
 		}
 		if p.up[name] {
@@ -459,7 +472,7 @@ func (p *Pool) Peek(target core.Target) (vm string, mem int64, up bool) {
 	defer p.mu.Unlock()
 	cold := ""
 	for _, name := range p.order {
-		if !p.vms[name].Serves(target) || p.busyLocked(name) {
+		if !p.vms[name].Serves(target) || p.unusableLocked(name) {
 			continue
 		}
 		if p.up[name] {
@@ -482,7 +495,7 @@ func (p *Pool) PickNamed(vm string, target core.Target) (string, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	v, ok := p.vms[vm]
-	if !ok || !v.Serves(target) || p.busyLocked(vm) {
+	if !ok || !v.Serves(target) || p.unusableLocked(vm) {
 		return "", false
 	}
 	if !p.up[vm] && (v.IsRemote() || p.licencesLocked(vm) >= p.licenceCap()) {
@@ -502,7 +515,7 @@ func (p *Pool) PeekNamed(vm string) (mem int64, up, remote, idle bool) {
 	if !ok {
 		return 0, false, false, false
 	}
-	idle = !p.busyLocked(vm) && (p.up[vm] || (!v.IsRemote() && p.licencesLocked(vm) < p.licenceCap()))
+	idle = !p.unusableLocked(vm) && (p.up[vm] || (!v.IsRemote() && p.licencesLocked(vm) < p.licenceCap()))
 	return int64(v.Mem), p.up[vm], v.IsRemote(), idle
 }
 

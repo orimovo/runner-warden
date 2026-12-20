@@ -443,7 +443,7 @@ func (w *hostWizard) save(ctx context.Context, h hostsetup.Host) error {
 		fmt.Fprintf(w.out, "%s\n\nThis host's config comes from %s/%s@%s. Add the block above there; the service applies it within %s, or at once with `runner-warden config sync`.\n",
 			strings.TrimSpace(h.Block()), link.Repo, link.Path, link.Ref, link.Every())
 		if h.Kind == hostsetup.KindWindows {
-			fmt.Fprintf(w.out, "Once it is applied, run `runner-warden windows host-setup %s` to install the baseline on the PC.\n", h.Name)
+			fmt.Fprintf(w.out, "Once it is applied, the service installs the baseline on %s by itself (`runner-warden status` shows progress).\n", h.Name)
 		}
 		return nil
 	}

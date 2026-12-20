@@ -9,10 +9,15 @@ import (
 	"time"
 
 	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 // packageTimeout bounds one member's installs (Visual Studio takes a while).
 const packageTimeout = 90 * time.Minute
+
+// packagesVerifyEvery is how often an idle member's windows.package set is
+// checked again, so a package whose check path went missing is reinstalled.
+const packagesVerifyEvery = 30 * time.Minute
 
 // packagesKey changes whenever windows.package does.
 func packagesKey(ps []config.WindowsPackage) string {
@@ -93,7 +98,8 @@ foreach ($p in $pkgs) {
 }
 
 // PackagesPending lists up VMs and reachable hosts whose windows.package set
-// has not been ensured since it last changed.
+// changed since it was last ensured, or is due its periodic check while idle,
+// and whose retry after a failure is due. A host waits for its setup first.
 func (p *Pool) PackagesPending() []string {
 	ps := p.cfg.Windows.Packages
 	if len(ps) == 0 {
@@ -101,10 +107,20 @@ func (p *Pool) PackagesPending() []string {
 	}
 	key := packagesKey(ps)
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	var out []string
+	var cand []string
 	for _, name := range p.order {
-		if p.up[name] && p.pkgDone[name] != key {
+		if !p.up[name] || !p.setUpLocked(name) {
+			continue
+		}
+		stale := p.pkgDone[name] != key
+		if stale || (!p.busyLocked(name) && p.now().Sub(p.pkgChecked[name]) >= packagesVerifyEvery) {
+			cand = append(cand, name)
+		}
+	}
+	p.mu.Unlock()
+	var out []string
+	for _, name := range cand {
+		if p.repairs.Due(name, core.StepPackages) {
 			out = append(out, name)
 		}
 	}
@@ -122,20 +138,46 @@ func (p *Pool) NeedsPackages(vm string) bool {
 	return p.pkgDone[vm] != packagesKey(ps)
 }
 
+// packagesDue reports whether vm's set changed or is due its periodic check.
+func (p *Pool) packagesDue(vm string) bool {
+	ps := p.cfg.Windows.Packages
+	if len(ps) == 0 {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.pkgDone[vm] != packagesKey(ps) || p.now().Sub(p.pkgChecked[vm]) >= packagesVerifyEvery
+}
+
+// recheckPackages makes vm's windows.package set due for a check now: a job
+// found a tool missing that a package may provide.
+func (p *Pool) recheckPackages(vm string) {
+	p.mu.Lock()
+	delete(p.pkgChecked, vm)
+	p.mu.Unlock()
+}
+
 // EnsurePackages installs the windows.package entries vm lacks. It returns
-// what it installed; a failed install is an error and is retried next time.
-// Calls are serialised, so a start waiting for packages and the background
-// loop never install the same thing twice at once.
+// what it installed; a failed install is an error, shown in status and
+// retried with backoff. Calls are serialised, so a start waiting for packages
+// and the background loop never install the same thing twice at once.
 func (p *Pool) EnsurePackages(ctx context.Context, vm string) ([]string, error) {
 	p.pkgMu.Lock()
 	defer p.pkgMu.Unlock()
-	if !p.NeedsPackages(vm) {
+	if !p.packagesDue(vm) || !p.repairs.Due(vm, core.StepPackages) {
 		return nil, nil
 	}
 	v, err := p.vm(vm)
 	if err != nil {
 		return nil, err
 	}
+	p.repairs.Start(vm, core.Windows, core.StepPackages)
+	installed, err := p.installPackages(ctx, v)
+	p.repairs.Done(vm, core.Windows, core.StepPackages, err)
+	return installed, err
+}
+
+func (p *Pool) installPackages(ctx context.Context, v config.WindowsVM) ([]string, error) {
 	ps := p.cfg.Windows.Packages
 	out, err := p.runScript(ctx, v, packagesScript(ps), "", packageTimeout)
 	if err != nil {
@@ -152,10 +194,11 @@ func (p *Pool) EnsurePackages(ctx context.Context, vm string) ([]string, error) 
 		}
 	}
 	if len(failed) > 0 {
-		return installed, fmt.Errorf("winget install failed on %s: %s", vm, strings.Join(failed, ", "))
+		return installed, fmt.Errorf("package install failed on %s: %s", v.Name, strings.Join(failed, ", "))
 	}
 	p.mu.Lock()
-	p.pkgDone[vm] = packagesKey(ps)
+	p.pkgDone[v.Name] = packagesKey(ps)
+	p.pkgChecked[v.Name] = p.now()
 	p.mu.Unlock()
 	return installed, nil
 }

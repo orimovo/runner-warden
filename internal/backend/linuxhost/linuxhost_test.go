@@ -26,13 +26,17 @@ type fakeBackend struct {
 	cleaned  []string
 	list     []core.Handle
 	prepared int
+	noDocker bool // Prepare fails until Docker Engine is installed
 }
 
 func (f *fakeBackend) Caps() core.Caps { return core.Caps{OS: core.Linux} }
 func (f *fakeBackend) Prepare(context.Context) error {
 	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.noDocker {
+		return errors.New("cannot connect to the Docker daemon")
+	}
 	f.prepared++
-	f.mu.Unlock()
 	return nil
 }
 func (f *fakeBackend) Start(_ context.Context, s core.RunnerSpec) (core.Handle, error) {
@@ -76,6 +80,9 @@ type fakeSSH struct {
 	installed []byte
 	down      bool
 	reqs      []Request
+
+	dockerInstalls int
+	aptBroken      bool
 }
 
 func (s *fakeSSH) Command(ctx context.Context, cmd, stdin string) (string, string, int, error) {
@@ -85,6 +92,23 @@ func (s *fakeSSH) Command(ctx context.Context, cmd, stdin string) (string, strin
 		return "", "", -1, errors.New("dial: no route to host")
 	}
 	switch {
+	case strings.HasSuffix(cmd, " sh -s") && strings.Contains(stdin, "dockerd=yes"):
+		s.be.mu.Lock()
+		docker := "dockerd=no\ndocker=down"
+		if !s.be.noDocker {
+			docker = "dockerd=yes\n27.0 systemd"
+		}
+		s.be.mu.Unlock()
+		return "0\nrunning\n" + docker + "\nx86_64\n", "", 0, nil
+	case strings.HasSuffix(cmd, " sh -s") && strings.Contains(stdin, "apt-get install"):
+		s.dockerInstalls++
+		if s.aptBroken {
+			return "", "E: Unable to locate package docker.io", 100, nil
+		}
+		s.be.mu.Lock()
+		s.be.noDocker = false
+		s.be.mu.Unlock()
+		return "", "", 0, nil
 	case strings.HasSuffix(cmd, " uname -m"):
 		return map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[runtime.GOARCH] + "\n", "", 0, nil
 	case strings.Contains(cmd, " sh -c '"):
@@ -210,5 +234,43 @@ func TestHostConsoleAsksTheAgent(t *testing.T) {
 	}
 	if _, err := h.Console(context.Background(), core.Handle{RunnerName: "r2", BackendID: "c-r2"}); err == nil || !strings.Contains(err.Error(), "no such runner") {
 		t.Fatalf("an unknown runner: %v", err)
+	}
+}
+
+// A linked machine without Docker Engine gets it installed by the service,
+// as `host add --yes` would; a failed install is shown and retried later.
+func TestProbeInstallsDockerWhenPrepareFails(t *testing.T) {
+	ssh := &fakeSSH{be: &fakeBackend{noDocker: true}, aptBroken: true}
+	h := newTestHost(t, ssh)
+	now := time.Unix(1_800_000_000, 0)
+	h.repairs.Now = func() time.Time { return now }
+	ctx := context.Background()
+	if err := h.Probe(ctx); err == nil || h.Up() {
+		t.Fatal("no docker, no host")
+	}
+	r := h.Repairs()
+	if len(r) != 1 || r[0].State != core.RepairFailed || !strings.Contains(r[0].Error, "Docker Engine") {
+		t.Fatalf("failure shown: %+v", r)
+	}
+	_ = h.Probe(ctx)
+	if ssh.dockerInstalls != 1 {
+		t.Fatalf("backoff: %d installs", ssh.dockerInstalls)
+	}
+	now = now.Add(time.Minute)
+	ssh.aptBroken = false
+	if err := h.Probe(ctx); err != nil || !h.Up() {
+		t.Fatalf("installed and prepared: %v", err)
+	}
+	if r := h.Repairs(); r[0].State != core.RepairOK || ssh.dockerInstalls != 2 {
+		t.Fatalf("%+v installs %d", r, ssh.dockerInstalls)
+	}
+}
+
+func TestUnreachableHostIsNotRepaired(t *testing.T) {
+	ssh := &fakeSSH{be: &fakeBackend{}, down: true}
+	h := newTestHost(t, ssh)
+	_ = h.Probe(context.Background())
+	if len(h.Repairs()) != 0 {
+		t.Fatalf("%+v", h.Repairs())
 	}
 }

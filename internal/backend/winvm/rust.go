@@ -109,6 +109,9 @@ func (p *Pool) ensureRust(ctx context.Context, v config.WindowsVM, r *core.RustP
 	case out == toolchain.Installed:
 		p.log.Info("rust toolchain installed", "vm", v.Name, "channel", r.Channel)
 	case out == toolchain.NoRustup:
+		// A package may provide rustup and its check path went missing:
+		// check windows.package again on the next pass.
+		p.recheckPackages(v.Name)
 		p.log.Debug("no rustup, not pre-installing rust", "vm", v.Name)
 	}
 }

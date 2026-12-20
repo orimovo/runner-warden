@@ -116,3 +116,50 @@ func TestJobPathFallsBackOnUnsafePath(t *testing.T) {
 func readTemp(path string) ([]byte, error) {
 	return os.ReadFile(path) //nolint:gosec // a path under the test's temp dir
 }
+
+// A failing macos.setup is shown in status and not run again until its
+// backoff has passed, so jobs do not each wait on it.
+func TestSetupFailureBacksOff(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	f := &setupFake{fakeMac: fakeMac{guestAt: now, version: "2.400.0"}, fail: true}
+	h := newTestHost(t, &f.fakeMac, now)
+	h.cfg.Cmd = f
+	h.repairs.Now = func() time.Time { return now }
+	h.cfg.Setup = "brew install rustup\n"
+	ctx := context.Background()
+	if err := h.ensureSetup(ctx); err == nil {
+		t.Fatal("setup failure is an error")
+	}
+	r, _ := h.repairs.Get("mac", core.StepMacSetup)
+	if r.State != core.RepairFailed || !strings.Contains(r.Error, "brew: not found") {
+		t.Fatalf("%+v", r)
+	}
+	if err := h.ensureSetup(ctx); err == nil || f.runs != 1 {
+		t.Fatalf("backoff: %d runs, %v", f.runs, err)
+	}
+	now = now.Add(time.Minute)
+	f.fail = false
+	if err := h.ensureSetup(ctx); err != nil || f.runs != 2 {
+		t.Fatalf("retried: %d runs, %v", f.runs, err)
+	}
+	if r := h.Repairs(); len(r) != 1 || r[0].State != core.RepairOK {
+		t.Fatalf("%+v", r)
+	}
+}
+
+type setupFake struct {
+	fakeMac
+	fail bool
+	runs int
+}
+
+func (f *setupFake) Command(ctx context.Context, cmd, stdin string) (string, string, int, error) {
+	if strings.Contains(stdin, "setup.sha") {
+		f.runs++
+		if f.fail {
+			return "", "brew: not found", 127, nil
+		}
+		return "ran\n", "", 0, nil
+	}
+	return f.fakeMac.Command(ctx, cmd, stdin)
+}

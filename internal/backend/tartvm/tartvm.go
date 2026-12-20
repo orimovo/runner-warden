@@ -24,6 +24,7 @@ import (
 	"github.com/orimovo/runner-warden/internal/console"
 	"github.com/orimovo/runner-warden/internal/core"
 	"github.com/orimovo/runner-warden/internal/naming"
+	"github.com/orimovo/runner-warden/internal/repair"
 	"github.com/orimovo/runner-warden/internal/toolchain"
 )
 
@@ -87,6 +88,9 @@ type Host struct {
 	trimmed  time.Time // last tool-cache scan
 	vmsAt    time.Time // last tart list
 	reported map[string]bool
+
+	repairs   *repair.Tracker // self-setup steps, shown in status
+	vmStarted time.Time       // when repairVM last started the VM
 }
 
 // New builds a Host; it starts down until Probe succeeds.
@@ -103,8 +107,10 @@ func New(cfg Config) *Host {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	rp := repair.New()
+	rp.Now = cfg.Now
 	return &Host{cfg: cfg, log: cfg.Log, version: strings.TrimPrefix(cfg.RunnerVersion, "v"),
-		active: map[string]bool{}, reported: map[string]bool{},
+		active: map[string]bool{}, reported: map[string]bool{}, repairs: rp,
 		disk: core.HostDisk{Host: cfg.Name, Machine: cfg.Machine, GuestFree: -1, HostFree: -1, ToolCache: -1,
 			MinGuestFree: cfg.Disk.MinGuestFree, MinHostFree: cfg.Disk.MinHostFree,
 			ToolCacheMax: cfg.Disk.ToolCacheMax, ToolTarget: cfg.Disk.ToolCacheTarget}}
@@ -184,6 +190,9 @@ func (h *Host) Probe(ctx context.Context) error {
 	defer h.prep.Unlock()
 	err := h.probe(ctx)
 	was := h.up.Swap(err == nil)
+	if err != nil {
+		h.repairVM(ctx)
+	}
 	if err == nil && h.maint.TryLock() {
 		h.periodic(ctx)
 		h.maint.Unlock()

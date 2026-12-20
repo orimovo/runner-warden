@@ -20,6 +20,7 @@ import (
 	"github.com/orimovo/runner-warden/internal/autocache"
 	"github.com/orimovo/runner-warden/internal/console"
 	"github.com/orimovo/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/repair"
 	"github.com/orimovo/runner-warden/internal/toolchain"
 )
 
@@ -50,6 +51,9 @@ type Host struct {
 	log  *slog.Logger
 	up   atomic.Bool
 	prep sync.Mutex // one probe at a time
+
+	repairs     *repair.Tracker
+	keepaliveOK atomic.Bool
 }
 
 // NewHost builds a Host; it starts down until Probe succeeds.
@@ -58,7 +62,7 @@ func NewHost(cfg HostConfig) *Host {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Host{cfg: cfg, log: log}
+	return &Host{cfg: cfg, log: log, repairs: repair.New()}
 }
 
 // Name is the host's configured name.
@@ -143,10 +147,14 @@ func (h *Host) probe(ctx context.Context) error {
 			return err
 		}
 	}
+	h.ensureKeepalive(ctx)
 	if h.up.Load() {
 		return nil // prepared before; the ping is enough
 	}
 	_, err = h.call(ctx, Request{Op: OpPrepare})
+	if err != nil && h.repairHost(ctx) {
+		_, err = h.call(ctx, Request{Op: OpPrepare})
+	}
 	return err
 }
 
