@@ -98,8 +98,9 @@ func TestPrunableCacheSkipsParentsOfKeptRecords(t *testing.T) {
 		{ID: "lone", Size: 7, LastUsedAt: &old},
 		{ID: "leaf", Size: 5, LastUsedAt: &old, Parents: []string{"lone"}}, // whole chain old: both go
 		{ID: "shared", Size: 9000, LastUsedAt: &old, Shared: true},
-		{ID: "legacy-parent", Size: 400, CreatedAt: old},
-		{ID: "legacy-child", Size: 1, LastUsedAt: &recent, Parent: "legacy-parent"},
+		{ID: "base2", Size: 400, CreatedAt: old},
+		{ID: "merge", Size: 1, LastUsedAt: &recent, Parents: []string{"lone2", "base2"}}, // several parents: both kept
+		{ID: "lone2", Size: 300, LastUsedAt: &old},
 	}
 	if got := prunableCache(recs, cutoff); got != 12 {
 		t.Fatalf("prunable = %d, want 12 (lone + leaf)", got)
