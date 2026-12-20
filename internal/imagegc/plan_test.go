@@ -84,3 +84,39 @@ func TestRunReportsItsCommands(t *testing.T) {
 		t.Fatalf("command log:\n%s", got)
 	}
 }
+
+// A prune keeps the parent chain of every record that stays, so an old
+// base layer under a recent build is not counted as freeable.
+func TestPrunableCacheSkipsParentsOfKeptRecords(t *testing.T) {
+	old := now.Add(-72 * time.Hour)
+	recent := now.Add(-time.Hour)
+	cutoff := now.Add(-24 * time.Hour)
+	recs := []*build.CacheRecord{
+		{ID: "base", Size: 1000, LastUsedAt: &old},
+		{ID: "mid", Size: 200, LastUsedAt: &old, Parents: []string{"base"}},
+		{ID: "top", Size: 30, LastUsedAt: &recent, Parents: []string{"mid"}}, // keeps mid and base
+		{ID: "lone", Size: 7, LastUsedAt: &old},
+		{ID: "leaf", Size: 5, LastUsedAt: &old, Parents: []string{"lone"}}, // whole chain old: both go
+		{ID: "shared", Size: 9000, LastUsedAt: &old, Shared: true},
+		{ID: "legacy-parent", Size: 400, CreatedAt: old},
+		{ID: "legacy-child", Size: 1, LastUsedAt: &recent, Parent: "legacy-parent"},
+	}
+	if got := prunableCache(recs, cutoff); got != 12 {
+		t.Fatalf("prunable = %d, want 12 (lone + leaf)", got)
+	}
+}
+
+func TestPlanCountsOnlyAnImagesOwnLayers(t *testing.T) {
+	old := now.Add(-48 * time.Hour)
+	d := &fakeDocker{
+		imgs:    []image.Summary{{ID: "sha-a", RepoTags: []string{"a:1"}, Size: 100, SharedSize: 60}, {ID: "sha-b", RepoTags: []string{"b:1"}, Size: 50, SharedSize: -1}},
+		tagTime: map[string]time.Time{"sha-a": old, "sha-b": old},
+	}
+	p, err := newGC(t, d, nil, nil).Plan(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Images != 2 || p.ImageBytes != 90 {
+		t.Fatalf("plan: %+v, want 2 images, 90 bytes", p)
+	}
+}

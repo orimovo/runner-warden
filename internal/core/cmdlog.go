@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"time"
 )
 
 type cmdLogKey struct{}
@@ -30,5 +31,24 @@ func SizeText(b int64) string {
 		return fmt.Sprintf("%.1f GB", float64(b)/1e9)
 	default:
 		return fmt.Sprintf("%d MB", b/1e6)
+	}
+}
+
+// AgeText is a duration as a person says it: "1 day", "36 hours", "2 days",
+// "30 minutes".
+func AgeText(d time.Duration) string {
+	plural := func(n int64, unit string) string {
+		if n == 1 {
+			return "1 " + unit
+		}
+		return fmt.Sprintf("%d %ss", n, unit)
+	}
+	switch {
+	case d >= 48*time.Hour || d >= 24*time.Hour && d%(24*time.Hour) == 0:
+		return plural(int64(d/(24*time.Hour)), "day")
+	case d >= time.Hour:
+		return plural(int64(d/time.Hour), "hour")
+	default:
+		return plural(int64(d/time.Minute), "minute")
 	}
 }

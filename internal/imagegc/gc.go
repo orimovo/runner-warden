@@ -298,7 +298,7 @@ func (c *Collector) candidates(ctx context.Context) ([]candidate, error) {
 	for _, p := range c.cfg.Protect {
 		protect[p] = true
 	}
-	imgs, err := c.cfg.Docker.ImageList(ctx, image.ListOptions{All: false})
+	imgs, err := c.cfg.Docker.ImageList(ctx, image.ListOptions{All: false, SharedSize: true})
 	if err != nil {
 		return nil, err
 	}
@@ -324,7 +324,12 @@ func (c *Collector) candidates(ctx context.Context) ([]candidate, error) {
 		if len(refs) == 0 {
 			refs = []string{im.ID}
 		}
-		out = append(out, candidate{refs: refs, size: im.Size, used: used})
+		// Its own layers: shared ones stay while another image uses them.
+		size := im.Size
+		if im.SharedSize > 0 && im.SharedSize <= size {
+			size -= im.SharedSize
+		}
+		out = append(out, candidate{refs: refs, size: size, used: used})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].used.Before(out[j].used) })
 	return out, nil

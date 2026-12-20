@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/docker/docker/api/types"
+	"github.com/docker/docker/api/types/build"
 )
 
 // Plan is what a pass would remove now, for `runner-warden cleanup`.
@@ -33,9 +34,9 @@ type diskUsager interface {
 	DiskUsage(ctx context.Context, opts types.DiskUsageOptions) (types.DiskUsage, error)
 }
 
-// Plan lists what a pass would remove now, removing nothing. Image sizes
-// count shared layers once per image, so they can add up to more than a
-// pass frees.
+// Plan lists what a pass would remove now, removing nothing. Image bytes
+// are each image's own layers (not those it shares with another image), so
+// a pass frees at least that much.
 func (c *Collector) Plan(ctx context.Context) (Plan, error) {
 	p := Plan{BuildCacheBytes: -1, VolumesEnabled: c.cfg.Volumes.Enabled}
 	cands, err := c.candidates(ctx)
@@ -49,20 +50,7 @@ func (c *Collector) Plan(ctx context.Context) (Plan, error) {
 	}
 	if du, ok := c.cfg.Docker.(diskUsager); ok && c.cfg.UnusedFor > 0 {
 		if u, err := du.DiskUsage(ctx, types.DiskUsageOptions{Types: []types.DiskUsageObject{types.BuildCacheObject}}); err == nil {
-			cutoff := c.cfg.Now().Add(-c.cfg.UnusedFor)
-			p.BuildCacheBytes = 0
-			for _, r := range u.BuildCache {
-				if r == nil || r.InUse || r.Shared {
-					continue
-				}
-				last := r.CreatedAt
-				if r.LastUsedAt != nil {
-					last = *r.LastUsedAt
-				}
-				if last.Before(cutoff) {
-					p.BuildCacheBytes += r.Size
-				}
-			}
+			p.BuildCacheBytes = prunableCache(u.BuildCache, c.cfg.Now().Add(-c.cfg.UnusedFor))
 		}
 	}
 	if c.cfg.Volumes.Enabled {
@@ -75,6 +63,62 @@ func (c *Collector) Plan(ctx context.Context) (Plan, error) {
 		}
 	}
 	return p, nil
+}
+
+// prunableCache is the build cache a prune of records unused since cutoff
+// frees: unused, unshared records last used before cutoff, less those that
+// are parents of a record that stays. BuildKit keeps a kept record's parent
+// chain, so an old base layer under a recent build frees nothing.
+func prunableCache(recs []*build.CacheRecord, cutoff time.Time) int64 {
+	byID := make(map[string]*build.CacheRecord, len(recs))
+	for _, r := range recs {
+		if r != nil && r.ID != "" {
+			byID[r.ID] = r
+		}
+	}
+	old := func(r *build.CacheRecord) bool {
+		last := r.CreatedAt
+		if r.LastUsedAt != nil {
+			last = *r.LastUsedAt
+		}
+		return !r.InUse && !r.Shared && last.Before(cutoff)
+	}
+	held := map[string]bool{}
+	var hold func(id string)
+	hold = func(id string) {
+		r := byID[id]
+		if r == nil || held[id] {
+			return
+		}
+		held[id] = true
+		for _, p := range cacheParents(r) {
+			hold(p)
+		}
+	}
+	for _, r := range recs {
+		if r != nil && !old(r) {
+			for _, p := range cacheParents(r) {
+				hold(p)
+			}
+		}
+	}
+	var n int64
+	for _, r := range recs {
+		if r != nil && old(r) && (r.ID == "" || !held[r.ID]) {
+			n += r.Size
+		}
+	}
+	return n
+}
+
+func cacheParents(r *build.CacheRecord) []string {
+	if len(r.Parents) > 0 {
+		return r.Parents
+	}
+	if r.Parent != "" { //nolint:staticcheck // older daemons send only Parent
+		return []string{r.Parent}
+	}
+	return nil
 }
 
 type volCandidate struct {

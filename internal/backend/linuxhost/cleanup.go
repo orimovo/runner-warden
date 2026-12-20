@@ -26,8 +26,8 @@ func (h *Host) CleanupPlan(ctx context.Context, unusedFor time.Duration) core.Cl
 	g := resp.GC
 	ch.Free, ch.Size, ch.Note = g.Free, g.Size, g.Note
 	ch.Items = append(ch.Items,
-		core.CleanupItem{ID: "images", Label: fmt.Sprintf("unused Docker images (%d, untouched for %s)", g.Images, unusedFor), Bytes: g.ImageBytes, Class: core.CleanAuto},
-		core.CleanupItem{ID: "build-cache", Label: "Docker build cache untouched for " + unusedFor.String(), Bytes: g.BuildCacheBytes, Class: core.CleanAuto})
+		core.CleanupItem{ID: "images", Label: fmt.Sprintf("unused Docker images (%d, untouched for %s)", g.Images, core.AgeText(unusedFor)), Bytes: g.ImageBytes, Class: core.CleanAuto},
+		core.CleanupItem{ID: "build-cache", Label: "Docker build cache untouched for " + core.AgeText(unusedFor), Bytes: g.BuildCacheBytes, Class: core.CleanAuto})
 	return ch
 }
 
