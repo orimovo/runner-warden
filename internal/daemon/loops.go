@@ -25,6 +25,9 @@ type WindowsPool interface {
 	PickNamed(vm string, t core.Target) (string, bool)
 	PeekNamed(vm string) (mem int64, up, remote, idle bool)
 	PackagesPending() []string
+	HostSetupPending() []string
+	AutoSetupHost(ctx context.Context, name string) error
+	Repairs() []core.Repair
 	NeedsPackages(vm string) bool
 	EnsurePackages(ctx context.Context, vm string) ([]string, error)
 	PruneRust(ctx context.Context)
@@ -554,20 +557,35 @@ func (d *Daemon) trimAutoCaches(ctx context.Context) {
 // are up (a VM just booted, a host back online).
 const packagesEvery = 2 * time.Minute
 
-// windowsPackagesLoop keeps windows.package installed on every VM and host.
+// windowsPackagesLoop sets up new Windows hosts and keeps windows.package
+// installed on every VM and host.
 func (d *Daemon) windowsPackagesLoop(ctx context.Context) error {
 	t := time.NewTicker(packagesEvery)
 	defer t.Stop()
 	for {
+		// A [[windows.host]] that is new or set up with an older baseline
+		// is set up here, so nobody runs `windows host-setup` by hand.
+		// Both can take many minutes: a restart waits for them rather than
+		// cutting an installer off, and none starts while one is waiting.
+		for _, h := range d.win.HostSetupPending() {
+			d.tracked("windows host setup", func() {
+				d.log.Info("setting up windows host", "host", h)
+				if err := d.win.AutoSetupHost(ctx, h); err != nil {
+					d.log.Warn("windows host setup failed", "host", h, "error", err.Error())
+				}
+			})
+		}
 		for _, vm := range d.win.PackagesPending() {
-			got, err := d.win.EnsurePackages(ctx, vm)
-			if err != nil {
-				d.log.Warn("windows packages failed", "vm", vm, "error", err.Error())
-				continue
-			}
-			if len(got) > 0 {
-				d.log.Info("windows packages installed", "vm", vm, "packages", got)
-			}
+			d.tracked("windows packages", func() {
+				got, err := d.win.EnsurePackages(ctx, vm)
+				if err != nil {
+					d.log.Warn("windows packages failed", "vm", vm, "error", err.Error())
+					return
+				}
+				if len(got) > 0 {
+					d.log.Info("windows packages installed", "vm", vm, "packages", got)
+				}
+			})
 		}
 		d.win.PruneRust(ctx)
 		select {
@@ -576,6 +594,19 @@ func (d *Daemon) windowsPackagesLoop(ctx context.Context) error {
 		case <-t.C:
 		}
 	}
+}
+
+// tracked runs f as an operation a restart in place waits for. While a
+// restart is waiting it does not run f, and reports false: the caller's next
+// pass picks the work up.
+func (d *Daemon) tracked(name string, f func()) bool {
+	end, err := d.ops.begin(name)
+	if err != nil {
+		return false
+	}
+	defer end()
+	f()
+	return true
 }
 
 // RunnerStatus is one runner in the status output.
@@ -626,6 +657,10 @@ type StatusReport struct {
 	// MacDisks are each Mac's guest and host disks, tool cache and the tart
 	// VMs it does not use, as last checked.
 	MacDisks []core.HostDisk `json:"mac_disks,omitempty"`
+	// Repairs are the steps runner-warden took by itself to set up or mend a
+	// linked machine (host setup, packages, macOS setup, starting a stopped
+	// VM), with any error and when a failed step is retried.
+	Repairs []core.Repair `json:"repairs,omitempty"`
 	// WindowsVMs lists every configured VM, up or not.
 	WindowsVMs []string `json:"windows_vms,omitempty"`
 	// Persistent are containers that outlive runners; their memory counts as
@@ -803,7 +838,13 @@ func (d *Daemon) status(ctx context.Context) StatusReport {
 			rep.MacDisks = dr.Disks()
 		}
 	}
+	for _, o := range []core.OS{core.Linux, core.MacOS} {
+		if rr, ok := d.backends[o].(interface{ Repairs() []core.Repair }); ok {
+			rep.Repairs = append(rep.Repairs, rr.Repairs()...)
+		}
+	}
 	if d.win != nil {
+		rep.Repairs = append(rep.Repairs, d.win.Repairs()...)
 		rep.VMsUp = d.win.VMsUp()
 		rep.WindowsHosts = d.win.HostsUp()
 		for _, h := range d.cfg.Windows.Hosts {

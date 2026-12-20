@@ -20,6 +20,7 @@ import (
 	"github.com/orimovo/runner-warden/internal/autocache"
 	"github.com/orimovo/runner-warden/internal/console"
 	"github.com/orimovo/runner-warden/internal/core"
+	"github.com/orimovo/runner-warden/internal/repair"
 	"github.com/orimovo/runner-warden/internal/toolchain"
 )
 
@@ -38,6 +39,9 @@ type HostConfig struct {
 	Version string // this daemon's version; the host's agent must match
 	Self    string // this binary, installed on the host when it differs
 	Log     *slog.Logger
+	// Guard tracks the host's own installs (Docker Engine, the WSL
+	// keepalive) so a restart waits for them; nil tracks nothing.
+	Guard core.OpGuard
 	// RegistryToken returns the GitHub token for ghcr.io pulls; nil or ""
 	// for none.
 	RegistryToken func() string
@@ -52,6 +56,9 @@ type Host struct {
 	prep sync.Mutex   // one probe at a time
 	mem  atomic.Int64 // MemTotal from the last ping, 0 = unknown
 	cpus atomic.Int64 // logical CPUs from the last ping, 0 = unknown
+
+	repairs     *repair.Tracker
+	keepaliveOK atomic.Bool
 }
 
 // Size is the host's memory and logical CPUs as its agent last reported
@@ -64,7 +71,7 @@ func NewHost(cfg HostConfig) *Host {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Host{cfg: cfg, log: log}
+	return &Host{cfg: cfg, log: log, repairs: repair.New()}
 }
 
 // Name is the host's configured name.
@@ -153,10 +160,14 @@ func (h *Host) probe(ctx context.Context) error {
 			return err
 		}
 	}
+	h.ensureKeepalive(ctx)
 	if h.up.Load() {
 		return nil // prepared before; the ping is enough
 	}
 	_, err = h.call(ctx, Request{Op: OpPrepare})
+	if err != nil && h.repairHost(ctx) {
+		_, err = h.call(ctx, Request{Op: OpPrepare})
+	}
 	return err
 }
 

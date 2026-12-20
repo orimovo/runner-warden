@@ -204,3 +204,38 @@ func MacChecks(ctx context.Context, c Commander, tart, vm string) ([]Check, int)
 		{Name: "Xcode in the guest", OK: xcode, Detail: detail},
 	}, uid
 }
+
+// WSLDistro is the distro a [[linux.host]] exec of the form
+// "wsl -d <distro> ..." enters, or "" for a plain Linux host.
+func WSLDistro(exec string) string {
+	f := strings.Fields(exec)
+	if len(f) == 0 || f[0] != "wsl" {
+		return ""
+	}
+	for i := 1; i+1 < len(f); i++ {
+		if f[i] == "-d" || f[i] == "--distribution" {
+			return f[i+1]
+		}
+	}
+	return ""
+}
+
+// AutoFix runs every failing check's Fix, as the wizard does with --yes, and
+// returns what it fixed. It stops at the first Fix that fails; a failing
+// check with no Fix is an error naming what the operator must do.
+func AutoFix(ctx context.Context, checks []Check) ([]string, error) {
+	var fixed []string
+	for _, ch := range checks {
+		if ch.OK {
+			continue
+		}
+		if ch.Fix == nil {
+			return fixed, fmt.Errorf("%s: %s", ch.Name, ch.Detail)
+		}
+		if err := ch.Fix(ctx); err != nil {
+			return fixed, fmt.Errorf("%s: %w", ch.Name, err)
+		}
+		fixed = append(fixed, ch.Name)
+	}
+	return fixed, nil
+}

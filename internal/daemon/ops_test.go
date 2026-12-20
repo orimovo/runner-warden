@@ -105,3 +105,25 @@ func TestQuiesceWaitsThenRefuses(t *testing.T) {
 		t.Fatal("cleanup during quiesce was not refused")
 	}
 }
+
+// Long Windows setup runs are tracked: a restart waits for one, and none
+// starts while a restart waits.
+func TestTrackedWaitsForRestart(t *testing.T) {
+	d := &Daemon{}
+	ran := false
+	if !d.tracked("windows packages", func() {
+		names, idle := d.ops.drain()
+		if len(names) != 1 || names[0] != "windows packages" || idle == nil {
+			t.Errorf("running op not seen by a restart: %v", names)
+		}
+		d.ops.resume()
+		ran = true
+	}) || !ran {
+		t.Fatal("ran")
+	}
+	d.ops.drain()
+	if d.tracked("windows host setup", func() { t.Error("must not start while a restart waits") }) {
+		t.Fatal("refused while draining")
+	}
+	d.ops.resume()
+}

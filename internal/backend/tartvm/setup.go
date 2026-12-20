@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/orimovo/runner-warden/internal/config"
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 // setupTimeout bounds one run of macos.setup (Homebrew installs, Xcode bits).
@@ -44,19 +46,36 @@ fi`
 }
 
 // ensureSetup runs macos.setup in the guest when it has not run this script
-// yet. The caller holds maint, so no job starts while it runs.
+// yet. The caller holds maint, so no job starts while it runs. A failure is
+// shown in status and retried with backoff; until then the last error is
+// returned without running the script again.
 func (h *Host) ensureSetup(ctx context.Context) error {
 	if strings.TrimSpace(h.cfg.Setup) == "" {
 		return nil
 	}
+	name := h.cfg.Name
+	if !h.repairs.Due(name, core.StepMacSetup) {
+		r, _ := h.repairs.Get(name, core.StepMacSetup)
+		return fmt.Errorf("%s (retried at %s)", r.Error, r.NextTry.Format(time.RFC3339))
+	}
+	end, ok := h.cfg.Guard.Begin("macos setup")
+	if !ok {
+		return errors.New("macos setup: waiting for a restart")
+	}
+	defer end()
+	h.repairs.Start(name, core.MacOS, core.StepMacSetup)
 	ctx, cancel := context.WithTimeout(ctx, setupTimeout)
 	defer cancel()
 	out, err := h.guest(ctx, h.setupScript(h.cfg.Setup))
 	if err != nil {
-		return fmt.Errorf("macos setup: %w", err)
+		err = fmt.Errorf("macos setup: %w", err)
+	}
+	h.repairs.Done(name, core.MacOS, core.StepMacSetup, err)
+	if err != nil {
+		return err
 	}
 	if strings.TrimSpace(out) == "ran" {
-		h.log.Info("mac guest setup ran", "host", h.cfg.Name, "setup", setupKey(h.cfg.Setup))
+		h.log.Info("mac guest setup ran", "host", name, "setup", setupKey(h.cfg.Setup))
 	}
 	return nil
 }
