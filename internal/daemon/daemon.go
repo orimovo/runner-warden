@@ -112,6 +112,11 @@ type linuxHosts interface {
 	HostsUp() map[string]bool
 }
 
+// hostSizer reports a remote host's memory and logical CPUs; it never blocks.
+type hostSizer interface {
+	HostSize(name string) (mem int64, cpus int)
+}
+
 // persistentReporter is implemented by backends whose jobs can leave
 // containers behind on purpose (outside the ledger, but inside the slice).
 type persistentReporter interface {
@@ -274,8 +279,14 @@ func New(o Options) (*Daemon, error) {
 	var pools []linuxHosts
 	if lh, ok := d.backends[core.Linux].(linuxHosts); ok {
 		pools = append(pools, lh)
+		sz, _ := lh.(hostSizer)
 		for _, h := range c.Linux.Hosts {
-			so.LinuxHosts = append(so.LinuxHosts, scheduler.RemoteHost{Name: h.Name, OS: core.Linux, Slots: h.MaxConcurrent, Mem: int64(h.MemoryBudget), Serves: h.Serves})
+			rh := scheduler.RemoteHost{Name: h.Name, OS: core.Linux, Slots: h.MaxConcurrent, Mem: int64(h.MemoryBudget), KeepFree: int64(h.KeepFree), Serves: h.Serves}
+			if sz != nil {
+				name := h.Name
+				rh.Size = func() (int64, int) { return sz.HostSize(name) }
+			}
+			so.LinuxHosts = append(so.LinuxHosts, rh)
 		}
 	}
 	if mh, ok := d.backends[core.MacOS].(linuxHosts); ok {

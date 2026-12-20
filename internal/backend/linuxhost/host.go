@@ -49,8 +49,14 @@ type Host struct {
 	cfg  HostConfig
 	log  *slog.Logger
 	up   atomic.Bool
-	prep sync.Mutex // one probe at a time
+	prep sync.Mutex   // one probe at a time
+	mem  atomic.Int64 // MemTotal from the last ping, 0 = unknown
+	cpus atomic.Int64 // logical CPUs from the last ping, 0 = unknown
 }
+
+// Size is the host's memory and logical CPUs as its agent last reported
+// them; 0 = not known yet (or an agent too old to say).
+func (h *Host) Size() (mem int64, cpus int) { return h.mem.Load(), int(h.cpus.Load()) }
 
 // NewHost builds a Host; it starts down until Probe succeeds.
 func NewHost(cfg HostConfig) *Host {
@@ -134,6 +140,10 @@ func (h *Host) probe(ctx context.Context) error {
 	resp, err := h.call(ctx, Request{Op: OpPing})
 	if err != nil && !errors.Is(err, errAgent) {
 		return err
+	}
+	if err == nil && resp.MemTotal > 0 {
+		h.mem.Store(resp.MemTotal)
+		h.cpus.Store(int64(resp.CPUs))
 	}
 	if err != nil || resp.Version != h.cfg.Version {
 		if h.cfg.Self == "" {

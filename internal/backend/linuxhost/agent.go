@@ -29,6 +29,7 @@ func Dispatch(ctx context.Context, b AgentBackend, req Request, version string) 
 func dispatch(ctx context.Context, b AgentBackend, req Request, resp *Response) error {
 	switch req.Op {
 	case OpPing:
+		resp.MemTotal, resp.CPUs = hostSize()
 		return nil
 	case OpPrepare:
 		return b.Prepare(ctx)
