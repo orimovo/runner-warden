@@ -11,6 +11,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go driver
+
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 // migrations are applied in order; index+1 is the schema version.
@@ -170,6 +172,35 @@ func (s *Store) GetMeta() (Meta, error) {
 		}
 	}
 	return m, nil
+}
+
+// ---- waiting jobs --------------------------------------------------------
+
+const waitingKey = "waiting_jobs"
+
+// SaveWaitingJobs keeps the jobs still waiting at shutdown for the next start.
+func (s *Store) SaveWaitingJobs(jobs []core.LaneJob) error {
+	b, err := json.Marshal(jobs)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, waitingKey, string(b))
+	return err
+}
+
+// TakeWaitingJobs returns what SaveWaitingJobs kept and removes it, so a later
+// start after a crash does not reuse it.
+func (s *Store) TakeWaitingJobs() ([]core.LaneJob, error) {
+	var v string
+	err := s.db.QueryRow(`DELETE FROM meta WHERE key=? RETURNING value`, waitingKey).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var jobs []core.LaneJob
+	return jobs, json.Unmarshal([]byte(v), &jobs)
 }
 
 // ---- runners -------------------------------------------------------------
