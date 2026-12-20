@@ -375,11 +375,15 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	phaseDone("scale sets")
 	d.setStarting("restoring runners")
-	if err := d.restore(ctx); err != nil {
+	stale, err := d.adopt(ctx)
+	if err != nil {
 		return fail(fmt.Errorf("restore: %w", err))
 	}
 	phaseDone("restore")
 	d.setStarting("")
+	// Runners that died while we were down are removed once jobs flow:
+	// nothing waits on them, and each takes a backend and a GitHub call.
+	run("stale-runners", func(ctx context.Context) error { d.removeStale(ctx, stale); return nil })
 
 	run("scheduler", d.sched.Run)
 	d.mu.Lock()
@@ -877,9 +881,33 @@ func (d *Daemon) runnerCPU(name string) (peak, avg int64) {
 // failure to read the store or a backend aborts it: acting on a partial view
 // would force-remove live runners.
 func (d *Daemon) restore(ctx context.Context) error {
+	stale, err := d.adopt(ctx)
+	if err != nil {
+		return err
+	}
+	d.removeStale(ctx, stale)
+	return nil
+}
+
+// staleRunner is a runner restore found dead or unknown: a stored runner
+// with no live counterpart (name only), or a live one nothing records
+// (handle set, removed through its backend).
+type staleRunner struct {
+	name string
+	os   core.OS
+	h    *core.Handle
+}
+
+// restoreWorkers is how many backend and GitHub calls restore makes at
+// once; each is an SSH or HTTP round trip.
+const restoreWorkers = 8
+
+// adopt re-registers the runners still alive and returns the ones to
+// remove. Backends are listed, and their runners checked, in parallel.
+func (d *Daemon) adopt(ctx context.Context) ([]staleRunner, error) {
 	recs, err := d.store.ListRunners()
 	if err != nil {
-		return fmt.Errorf("list stored runners: %w", err)
+		return nil, fmt.Errorf("list stored runners: %w", err)
 	}
 	byName := map[string]store.Runner{}
 	valid := recs[:0:0]
@@ -894,11 +922,20 @@ func (d *Daemon) restore(ctx context.Context) error {
 	}
 	recs = valid
 	live := map[string]core.Handle{}
-	for os, b := range d.backends {
+	var stale []staleRunner
+	var mu sync.Mutex
+	oses := make([]core.OS, 0, len(d.backends))
+	for os := range d.backends {
+		oses = append(oses, os)
+	}
+	slices.Sort(oses)
+	err = forEachLimit(ctx, oses, len(oses), func(ctx context.Context, os core.OS) error {
+		b := d.backends[os]
 		hs, err := b.List(ctx)
 		if err != nil {
 			return fmt.Errorf("list %s runners: %w", os, err)
 		}
+		var known []core.Handle
 		for _, h := range hs {
 			if !d.validRunner(h.RunnerName) {
 				d.log.Warn("ignoring backend runner with an invalid name", "os", string(os))
@@ -906,19 +943,29 @@ func (d *Daemon) restore(ctx context.Context) error {
 			}
 			if _, ok := byName[h.RunnerName]; !ok {
 				d.log.Warn("removing unrecorded runner", "runner", h.RunnerName)
-				_ = b.Stop(ctx, h, 10*time.Second)
-				_ = b.Cleanup(ctx, h.RunnerName)
+				mu.Lock()
+				stale = append(stale, staleRunner{name: h.RunnerName, os: os, h: &h})
+				mu.Unlock()
 				continue
 			}
-			// Only adopt runners still running; exited ones finished (or died)
-			// while we were down and GitHub has already settled their job. A
-			// stats error says nothing about liveness: adopt, the monitor
-			// rechecks.
-			if u, err := b.Stats(ctx, h); err == nil && !u.Alive {
-				continue
-			}
-			live[h.RunnerName] = h
+			known = append(known, h)
 		}
+		// Only adopt runners still running; exited ones finished (or died)
+		// while we were down and GitHub has already settled their job. A
+		// stats error says nothing about liveness: adopt, the monitor
+		// rechecks.
+		return forEachLimit(ctx, known, restoreWorkers, func(ctx context.Context, h core.Handle) error {
+			if u, err := b.Stats(ctx, h); err == nil && !u.Alive {
+				return nil
+			}
+			mu.Lock()
+			live[h.RunnerName] = h
+			mu.Unlock()
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, err
 	}
 	busy := d.busyRunners(ctx, recs, live)
 	var restored []scheduler.RestoredRunner
@@ -926,7 +973,7 @@ func (d *Daemon) restore(ctx context.Context) error {
 		lane := scheduler.LaneKey{ScaleSetKey: core.ScaleSetKey{Target: core.Target{Owner: r.Owner, Repo: r.Repo, RunnerGroup: d.groupFor(r.Owner, r.Repo)}, OS: core.OS(r.OS)}, Lane: r.Lane}
 		h, ok := live[r.Name]
 		if !ok || lane.Lane < 1 || lane.Lane > len(d.sets) {
-			_ = d.StopRunner(ctx, r.Name)
+			stale = append(stale, staleRunner{name: r.Name})
 			continue
 		}
 		if a, ok := d.backends[lane.OS].(adopter); ok {
@@ -972,8 +1019,23 @@ func (d *Daemon) restore(ctx context.Context) error {
 		d.log.Info("adopted runners after restart", "count", len(restored))
 	}
 	d.sched.Restore(restored)
-	return nil
+	return stale, nil
 }
+
+// removeStale removes what adopt found dead or unknown, a few at a time.
+func (d *Daemon) removeStale(ctx context.Context, stale []staleRunner) {
+	_ = forEachLimit(ctx, stale, 4, func(ctx context.Context, r staleRunner) error {
+		if r.h == nil {
+			_ = d.StopRunner(ctx, r.name)
+			return nil
+		}
+		b := d.backends[r.os]
+		_ = b.Stop(ctx, *r.h, 10*time.Second)
+		_ = b.Cleanup(ctx, r.name)
+		return nil
+	})
+}
+
 
 // busyRunners asks GitHub which adopted runners with no recorded job are
 // busy (they took a job while the daemon was down). Lookup failures count as
@@ -986,18 +1048,26 @@ func (d *Daemon) busyRunners(ctx context.Context, recs []store.Runner, live map[
 			targets[core.Target{Owner: r.Owner, Repo: r.Repo}] = true
 		}
 	}
+	ts := make([]core.Target, 0, len(targets))
 	for t := range targets {
+		ts = append(ts, t)
+	}
+	var mu sync.Mutex
+	_ = forEachLimit(ctx, ts, restoreWorkers, func(ctx context.Context, t core.Target) error {
 		rs, err := d.rest.ListRunners(ctx, t)
 		if err != nil {
 			d.log.Warn("busy check failed", "target", t.String(), "error", err.Error())
-			continue
+			return nil
 		}
+		mu.Lock()
+		defer mu.Unlock()
 		for _, x := range rs {
 			if x.Busy {
 				out[x.Name] = true
 			}
 		}
-	}
+		return nil
+	})
 	return out
 }
 
