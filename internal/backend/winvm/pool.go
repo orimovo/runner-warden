@@ -128,6 +128,7 @@ type Pool struct {
 	pkgMu      sync.Mutex        // one EnsurePackages at a time
 	rust       toolchain.Machines
 	rustPruned map[string]time.Time // vm -> last toolchain prune
+	diskUse    map[string]DiskUse   // vm -> last DiskUse measurement
 	lastActive map[string]time.Time
 	runners    map[string]*runnerRec
 	// held are job slots promised to runners that have not started yet: the

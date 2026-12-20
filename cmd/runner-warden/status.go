@@ -389,14 +389,23 @@ func renderMacDisks(out io.Writer, ds []core.HostDisk) {
 		for _, t := range d.Evicted {
 			fmt.Fprintf(out, "  removed %s (%s)\n", t.Name, size(t.Bytes))
 		}
+		if d.GuestCaches >= 0 {
+			fmt.Fprintf(out, "  guest caches %s (Xcode DerivedData, simulators, Homebrew, SwiftPM, CocoaPods; rebuild on their own)\n", size(d.GuestCaches))
+		}
+		if d.AbandonedBytes > 0 {
+			fmt.Fprintf(out, "  abandoned runner dirs %s (removed at the next check)\n", size(d.AbandonedBytes))
+		}
 		if d.Abandoned > 0 {
 			fmt.Fprintf(out, "  %d abandoned runner dir(s) removed since start\n", d.Abandoned)
+		}
+		for _, v := range d.VMs {
+			fmt.Fprintf(out, "  tart VM %s %s (runs jobs)\n", v.Name, size(v.Bytes))
 		}
 		if first, ok := shown[d.Machine]; ok && d.Machine != "" && len(d.Unused) > 0 {
 			fmt.Fprintf(out, "  same Mac as %s: its unused VMs are listed there\n", first)
 		} else if len(d.Unused) > 0 {
 			shown[d.Machine] = d.Host
-			fmt.Fprintln(out, "  not used by runner-warden (delete by hand with tart delete if no longer needed):")
+			fmt.Fprintln(out, "  not used by runner-warden (delete with runner-warden cleanup, or on the cloud's Storage page):")
 			w := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
 			for _, v := range d.Unused {
 				fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\n", v.Name, v.Source, dash(v.State), size(v.Bytes), v.Comment)
