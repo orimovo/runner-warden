@@ -30,11 +30,18 @@ func (s *Scheduler) Waiting() []core.LaneJob {
 	})
 	var out []core.LaneJob
 	for _, r := range rs {
-		if r.phase != pBound && !r.phantom && !r.synthetic && r.unboundAt.IsZero() {
-			j := r.job
-			j.ScaleSet = r.lane.ScaleSetKey
-			out = append(out, core.LaneJob{Lane: r.lane.Lane, Job: j})
+		if r.phase == pBound || r.synthetic || !r.unboundAt.IsZero() {
+			continue
 		}
+		j := r.job
+		if r.phantom { // only a recalled identity is worth keeping
+			if r.recalled == nil {
+				continue
+			}
+			j = *r.recalled
+		}
+		j.ScaleSet = r.lane.ScaleSetKey
+		out = append(out, core.LaneJob{Lane: r.lane.Lane, Job: j})
 	}
 	// Still unused from the restart before: a second one must not lose them.
 	lanes := make([]LaneKey, 0, len(s.remembered))
@@ -73,15 +80,37 @@ func (s *Scheduler) forgetRemembered(id string) {
 	}
 }
 
-// recall returns the identity for a new placeholder in lane lk: the next
-// remembered job's, else only the lane's target.
-func (s *Scheduler) recall(lk LaneKey, id string) core.Job {
-	js := s.remembered[lk]
-	if len(js) == 0 {
-		return core.Job{JobID: id, Owner: lk.Target.Owner, Repo: lk.Target.Repo, Name: "(unknown)", ScaleSet: lk.ScaleSetKey}
+// forgetRecalled is forgetRemembered for a job that started or finished:
+// a placeholder holding its identity must not give it back either.
+func (s *Scheduler) forgetRecalled(id string) {
+	if id == "" {
+		return
 	}
-	s.remembered[lk] = js[1:]
+	s.forgetRemembered(id)
+	for _, r := range s.jobs {
+		if r.recalled != nil && r.recalled.JobID == id {
+			r.recalled = nil
+		}
+	}
+}
+
+// recall gives the new placeholder r the next remembered job of its lane.
+func (s *Scheduler) recall(r *jobRec) {
+	js := s.remembered[r.lane]
+	if len(js) == 0 {
+		return
+	}
+	s.remembered[r.lane] = js[1:]
 	j := js[0]
-	j.JobID = id // the real job is matched as for any placeholder
-	return j
+	r.recalled = &j
+	r.job = j
+	r.job.JobID = r.id // the real job is matched as for any placeholder
+}
+
+// giveBack returns a dropped placeholder's identity: that job still waits.
+func (s *Scheduler) giveBack(p *jobRec) {
+	if p.recalled != nil {
+		s.remembered[p.lane] = append([]core.Job{*p.recalled}, s.remembered[p.lane]...)
+		p.recalled = nil
+	}
 }
