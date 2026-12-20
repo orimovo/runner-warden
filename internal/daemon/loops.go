@@ -607,8 +607,10 @@ type StatusReport struct {
 	Scheduler scheduler.Status `json:"scheduler"`
 	Runners   []RunnerStatus   `json:"runners"`
 	VMsUp     map[string]int64 `json:"vms_up,omitempty"`
-	// WindowsHosts are remote Windows hosts and whether they answer.
-	WindowsHosts map[string]bool `json:"windows_hosts,omitempty"`
+	// WindowsHosts are remote Windows hosts and whether they answer, in
+	// WindowsHostNames order.
+	WindowsHosts     map[string]bool `json:"windows_hosts,omitempty"`
+	WindowsHostNames []string        `json:"windows_host_names,omitempty"`
 	// AutoCaches are this host's automatic caches, most recently used first,
 	// as last measured; AutoCacheMax is their budget.
 	AutoCaches   []autocache.Usage `json:"auto_caches,omitempty"`
@@ -803,6 +805,9 @@ func (d *Daemon) status(ctx context.Context) StatusReport {
 	if d.win != nil {
 		rep.VMsUp = d.win.VMsUp()
 		rep.WindowsHosts = d.win.HostsUp()
+		for _, h := range d.cfg.Windows.Hosts {
+			rep.WindowsHostNames = append(rep.WindowsHostNames, h.Name)
+		}
 		for _, v := range d.cfg.Windows.VMs {
 			rep.WindowsVMs = append(rep.WindowsVMs, v.Name)
 		}

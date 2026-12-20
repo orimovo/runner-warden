@@ -266,6 +266,9 @@ func New(o Options) (*Daemon, error) {
 			vm, _, up := d.win.Peek(l.Target)
 			return vm, up && d.win.IsRemote(vm)
 		}
+		for _, h := range c.Windows.Hosts {
+			so.WindowsHosts = append(so.WindowsHosts, scheduler.RemoteHost{Name: h.Name, OS: core.Windows, Slots: max(h.MaxConcurrent, 1)})
+		}
 	}
 	var pools []linuxHosts
 	if lh, ok := d.backends[core.Linux].(linuxHosts); ok {
