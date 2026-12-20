@@ -12,8 +12,12 @@ The runner-warden side waits too.
 |---|---|
 | kscript-lang release with WebSocket server routes: header middleware that refuses before upgrade, send/close one socket with custom codes, close sockets from an HTTP request, ≥48 KiB text frames, per-socket timers, a test client with headers | Transport, Pairing (D19), Limits, Revocation |
 | kscript-lang Ed25519 verify | machine handshake signatures (D17) |
-| OIDC `auth_time` / `sub` with `prompt=login`, `max_age=0`; 25 s long-poll | D9, D20; key check |
+| OIDC `auth_time` / `sub` with `prompt=login`, `max_age=0` | D9, D20 |
 | runner-warden-cloud migrated to kscript-lang | building the Cloud side |
+
+kscript-lang plan steps (orimovo/kscript-lang#160): WebSocket routes 22,
+timers and test client 23, Ed25519 20, OIDC 21, release fixture 25. The key
+check polls (`204` at once, every 2 s), so no long-poll is needed.
 
 Then: Cloud side first, then `join` and the relay dialer here, then one real
 machine (ovh-ci-1) with `transport = auto`. Binary frames (D12) are wanted
