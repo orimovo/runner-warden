@@ -360,19 +360,25 @@ func (d *Daemon) Run(ctx context.Context) error {
 		wg.Wait()
 		return err
 	}
-	for os, b := range d.backends {
-		if err := b.Prepare(ctx); err != nil {
-			return fail(fmt.Errorf("prepare %s backend: %w", os, err))
-		}
+	phaseAt := time.Now()
+	phaseDone := func(phase string) {
+		d.log.Info("startup phase done", "phase", phase, "took", time.Since(phaseAt).Round(time.Millisecond).String())
+		phaseAt = time.Now()
 	}
+	if err := d.prepareBackends(ctx); err != nil {
+		return fail(err)
+	}
+	phaseDone("backends")
 	d.setStarting("creating scale sets")
 	if err := d.ensureScaleSets(ctx); err != nil {
 		return fail(err)
 	}
+	phaseDone("scale sets")
 	d.setStarting("restoring runners")
 	if err := d.restore(ctx); err != nil {
 		return fail(fmt.Errorf("restore: %w", err))
 	}
+	phaseDone("restore")
 	d.setStarting("")
 
 	run("scheduler", d.sched.Run)
@@ -471,24 +477,88 @@ func (d *Daemon) startHookSocket(os core.OS, name string) error {
 	return err
 }
 
+// scaleSetWorkers is how many lanes' scale sets are fetched from GitHub at
+// once on start: one at a time, 40 lanes took about half a minute.
+const scaleSetWorkers = 8
+
 func (d *Daemon) ensureScaleSets(ctx context.Context) error {
-	for _, l := range d.lanes {
-		set := d.sets[l.Lane-1]
-		name := naming.LaneName(d.cfg.Prefix, l.OS, l.Lane)
-		if _, err := set.Ensure(ctx, l.ScaleSetKey, name, naming.LaneLabels(d.cfg.Prefix, l.OS), l.Target.RunnerGroup); err != nil {
-			return fmt.Errorf("scale set %s for %s: %w", name, l.Target, err)
+	return forEachLimit(ctx, d.lanes, scaleSetWorkers, d.ensureScaleSet)
+}
+
+func (d *Daemon) ensureScaleSet(ctx context.Context, l scheduler.LaneKey) error {
+	set := d.sets[l.Lane-1]
+	name := naming.LaneName(d.cfg.Prefix, l.OS, l.Lane)
+	if _, err := set.Ensure(ctx, l.ScaleSetKey, name, naming.LaneLabels(d.cfg.Prefix, l.OS), l.Target.RunnerGroup); err != nil {
+		return fmt.Errorf("scale set %s for %s: %w", name, l.Target, err)
+	}
+	ln, err := set.NewListener(l.ScaleSetKey, laneEvents{d: d, lane: l}, d.log.With("lane", name, "target", l.Target.String()), 1)
+	if err != nil {
+		return err
+	}
+	d.mu.Lock()
+	d.listeners[l] = ln
+	if n, ok := d.capacity[l]; ok {
+		ln.SetCapacity(n)
+	}
+	d.mu.Unlock()
+	return nil
+}
+
+// prepareBackends prepares every backend at once: each probes its own
+// machines (Linux hosts, Macs, Windows hosts), so one after another they
+// added up.
+func (d *Daemon) prepareBackends(ctx context.Context) error {
+	oses := make([]core.OS, 0, len(d.backends))
+	for os := range d.backends {
+		oses = append(oses, os)
+	}
+	slices.Sort(oses)
+	return forEachLimit(ctx, oses, len(oses), func(ctx context.Context, os core.OS) error {
+		if err := d.backends[os].Prepare(ctx); err != nil {
+			return fmt.Errorf("prepare %s backend: %w", os, err)
 		}
-		lane := l
-		ln, err := set.NewListener(l.ScaleSetKey, laneEvents{d: d, lane: lane}, d.log.With("lane", name, "target", l.Target.String()), 1)
+		return nil
+	})
+}
+
+// forEachLimit runs f for every item, at most limit at once, and returns the
+// first error in item order. A failure cancels the ctx the rest get, so they
+// stop early.
+func forEachLimit[T any](ctx context.Context, items []T, limit int, f func(context.Context, T) error) error {
+	if limit < 1 {
+		limit = 1
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	errs := make([]error, len(items))
+	sem := make(chan struct{}, limit)
+	var wg sync.WaitGroup
+	for i, it := range items {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if ctx.Err() != nil {
+				errs[i] = ctx.Err()
+				return
+			}
+			if errs[i] = f(ctx, it); errs[i] != nil {
+				cancel()
+			}
+		}()
+	}
+	wg.Wait()
+	// The first real failure, not the cancellations it caused.
+	for _, err := range errs {
+		if err != nil && !errors.Is(err, context.Canceled) {
+			return err
+		}
+	}
+	for _, err := range errs {
 		if err != nil {
 			return err
 		}
-		d.mu.Lock()
-		d.listeners[l] = ln
-		if n, ok := d.capacity[l]; ok {
-			ln.SetCapacity(n)
-		}
-		d.mu.Unlock()
 	}
 	return nil
 }
