@@ -30,7 +30,16 @@ up by hand.
 | D4 | Fallback: SSH direct while it answers; relay when it doesn't | Agreed |
 | D5 | Carry **SSH itself** over the relay, so SSH's keys give D3 | Proposed |
 | D6 | One WebSocket per SSH connection, paired in Cloud by a stream id | Proposed |
-| D7 | Phase 1 forwards to the machine's own sshd; phase 2 embeds an SSH server in `runner-warden join` | Proposed / Open |
+| D7 | Phase 1 forwards to the machine's own sshd (OpenSSH, Remote Login stay). A built-in SSH server is phase 2 | Agreed |
+| D8 | `join` checks keys: the warden shows a short code, the user confirms the same code on the machine (T7) | Agreed |
+| D9 | "Add machine" needs a fresh passkey sign-in | Agreed |
+| D10 | home-ci's own Cloud link stays on long-poll | Agreed |
+| D11 | Check Caddy passes WebSockets during the build | Agreed |
+| D12 | Ask kscript-lang for binary WebSocket messages; base64 until then | Agreed |
+| D13 | Per-host `transport = auto \| ssh \| relay` | Agreed |
+
+Decided by the user on 2026-12-20 (D7–D13). ⚠️ A separate security review is
+still required before any build.
 
 ## Why SSH over the relay (D5)
 
@@ -51,18 +60,21 @@ opaque frames.
 
 | Step | Where | What happens |
 |---|---|---|
-| 1 | Cloud | Owner/admin signs in with an Orimovo passkey, picks the warden, clicks **Add machine**. Code: 8 chars, 15 min, one use, tied to that warden (same shape as host link codes) |
+| 1 | Cloud | Owner/admin signs in again with an Orimovo passkey (fresh, D9), picks the warden, clicks **Add machine**. Code: 8 chars, 15 min, one use, tied to that warden (same shape as host link codes) |
 | 2 | machine | `sudo runner-warden join ABCD-2345` (Windows: elevated; Mac: as the tart user). It makes an Ed25519 machine key locally |
 | 3 | machine → Cloud | `POST /agent/v1/machines/join` with code, name, OS, arch, machine public key |
 | 4 | Cloud → machine | machine id, machine token, **warden's relay public key** and its fingerprint |
-| 5 | machine | Stores token + warden key (0600 / SYSTEM-only ACL), adds the warden key as the only allowed SSH key, installs itself as a service, opens the control socket |
+| 5 | machine | Shows the short code (D8) and waits for the user to confirm it matches the warden's. No match or no answer: nothing is stored. Then stores token + warden key (0600 / SYSTEM-only ACL), adds the warden key as the only allowed SSH key, installs itself as a service, opens the control socket |
 | 6 | warden | Gets the new machine (id, kind, machine host key) in its next Cloud poll; `runner-warden host add --relay <id>` writes the config entry (or Cloud proposes it via config PR) |
 
 The warden's relay key is the SSH key it already uses (`windows.ssh_key_file` by default); it
 sends the public half to Cloud when it links. The machine token only opens
 the WebSocket; on its own it can run nothing.
 
-⚠️ Steps 4 and 6 trust Cloud to hand over the right keys. See T7.
+Steps 4 and 6 pass keys through Cloud, so step 5 checks them (D8, T7). The
+short code is derived from the warden key and the machine key together, and
+the one that counts is shown by the warden itself (`runner-warden host
+pending`), not only by a Cloud page, which a hacked Cloud could fake.
 
 ## Transport (D2, D6)
 
@@ -88,14 +100,14 @@ machine that the handshake tokens prove.
 
 | Limit | Effect | Workaround |
 |---|---|---|
-| Text frames only (binary closes with 1003) | base64: +33% bytes | Fine at measured rates; or ask kscript for binary frames |
+| Text frames only (binary closes with 1003) | base64: +33% bytes | base64 for now; binary messages requested from kscript-lang (D12) |
 | 1 MB per message | none | send ≤32 KiB frames |
 | Sockets are in-process | needs one Cloud server, or a shared bus later | Cloud has one server today |
 | `@connect()` test client takes `bearer:` only, no other headers | tests | enough for token auth |
 
 ## Fallback (D4)
 
-| `transport` (per host, new) | Behaviour |
+| `transport` (per host, new, D13) | Behaviour |
 |---|---|
 | `auto` (default once enrolled) | Dial SSH at `address` first (short timeout, 5 s). On failure use the relay. Remember the last good path for 5 min, re-probe direct each minute (existing probe) |
 | `ssh` | Today's behaviour; no relay |
@@ -111,7 +123,7 @@ unreachable as today, so no new jobs go to it.
 | Entry | Today | After `join` |
 |---|---|---|
 | `[[linux.host]]` | `address`, `ssh_user`, `exec` | add `relay = "m_…"`, `transport = "auto"`. `exec` unchanged (WSL still `wsl -d … --`) |
-| `[[windows.host]]` | `address`, `ssh_user`, OpenSSH set up by `host-script` | add `relay`; phase 1 still needs OpenSSH Server (but no firewall/Tailscale); phase 2 drops it |
+| `[[windows.host]]` | `address`, `ssh_user`, OpenSSH set up by `host-script` | add `relay`; still needs OpenSSH Server (but no firewall/Tailscale); the phase 2 built-in server would drop it |
 | `[[macos.host]]` | Remote Login + key | add `relay`; `join` runs as the tart user |
 | `[[shared_machine]]` | host names | unchanged (one `join` per PC, both host entries share the `relay` id) |
 
@@ -129,10 +141,10 @@ working as today.
 | T4 | Denied / malformed input | Handshake without valid token → 401. Unknown stream id, second pairing, frame >1 MB, non-base64 → close. Machine accepts only `open` messages on control, nothing else |
 | T5 | Stolen machine token | Opens a socket as that machine only; can't authenticate to the warden (warden pins the machine's host key). Rotate by `join` again |
 | T6 | Stale token / removed machine | Remove in Cloud: token hash deleted, open sockets closed, next dial 401. Machine stops and says to `join` again |
-| T7 | Hacked Cloud **at enrolment** swaps keys | ⚠️ Real gap: TOFU through Cloud. Proposed: `join` prints the warden key fingerprint and `runner-warden status` on the warden prints its own; strict mode `join --warden-key SHA256:…`. The warden shows the machine's fingerprint on first use |
+| T7 | Hacked Cloud **at enrolment** swaps keys | D8: the user confirms on the machine the short code the warden shows; a swapped key gives a different code and `join` stops. `join --warden-key SHA256:…` for unattended installs |
 | T8 | Warden key leaked | Rotate on the warden; it pushes the new key to each machine over SSH (old key signs the change), then revokes the old one. Machines not reachable keep the old key until reached: list them |
 | T9 | Resource exhaustion | Per-machine cap on open streams (e.g. 16), 30 s pairing deadline, idle stream timeout, throttle on `join` |
-| T10 | Passkey step bypass | "Add machine" needs a fresh passkey sign-in (see Q2) |
+| T10 | Passkey step bypass | "Add machine" needs a fresh passkey sign-in (D9) |
 
 ## Trial
 
@@ -161,10 +173,6 @@ machines at once, SSH actually running over it.
 
 | # | Question |
 |---|---|
-| Q1 | Phase 2 (built-in SSH server, no sshd/OpenSSH/Remote Login) — worth it, and what identity runs commands on Windows (SYSTEM vs an admin user) and Mac (tart user)? |
-| Q2 | Can Cloud require a passkey for "Add machine" (OIDC `amr`/step-up from account.orimovo.co.uk), or is the normal Orimovo sign-in enough? |
-| Q3 | T7: accept TOFU-through-Cloud, or require the fingerprint check at `join`? |
-| Q4 | Does the warden also reach Cloud over the relay WebSocket (replacing its long-poll), or keep long-poll for commands? |
-| Q5 | Does Caddy on the shared server pass WebSocket upgrades and keep 30 s-pinged sockets open? |
-| Q6 | Ask kscript for binary WebSocket frames, or live with base64? |
-| Q7 | New config field names: `relay` and `transport`, or `address = "relay:m_…"`? |
+| Q1 | D5 (SSH over the relay) and D6 (one socket per SSH connection) are still proposals: confirm before the build |
+| Q2 | Can account.orimovo.co.uk prove a fresh passkey to Cloud (OIDC `amr`, `max_age`)? D9 needs it; check during the build |
+| Q3 | Phase 2 built-in SSH server: which account runs commands on Windows (SYSTEM or an admin user) and on the Mac (tart user)? |
