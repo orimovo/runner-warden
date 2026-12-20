@@ -225,6 +225,13 @@ func (c *Client) Update(ctx context.Context, req UpdateRequest) (UpdateResponse,
 	return r, err
 }
 
+// Quiesce waits for the service's running operations before a restart.
+func (c *Client) Quiesce(ctx context.Context, req QuiesceRequest) (QuiesceResponse, error) {
+	var r QuiesceResponse
+	err := c.do(ctx, http.MethodPost, PathQuiesce, req, &r)
+	return r, err
+}
+
 // Cleanup lists (dry run) or carries out disk cleanup on the hosts.
 func (c *Client) Cleanup(ctx context.Context, req CleanupRequest) (CleanupResponse, error) {
 	var r CleanupResponse

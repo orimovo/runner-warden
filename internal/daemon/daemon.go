@@ -41,6 +41,7 @@ type Daemon struct {
 	cloud   *cloudlink.Agent // runner-warden Cloud; idle until linked
 	started func()
 	restart context.CancelCauseFunc
+	ops     ops // operations a restart in place waits for
 	phase   string // what Run is doing before it takes jobs; "" once running
 	cfg     *config.Config
 	log     *slog.Logger
@@ -329,9 +330,19 @@ func (d *Daemon) Close() error { return d.store.Close() }
 
 // Run starts everything and blocks until ctx is cancelled. Cancelling drains:
 // running jobs keep going in their containers and are adopted next start.
-func (d *Daemon) Run(ctx context.Context) error {
-	ctx, cancel := context.WithCancelCause(ctx)
+func (d *Daemon) Run(parent context.Context) error {
+	// Components stop only after a stop (parent ending) has waited for
+	// operations such as a cleanup, so those are not cut short.
+	ctx, cancel := context.WithCancelCause(context.WithoutCancel(parent))
 	defer cancel(nil)
+	go func() { //nolint:gosec // the wait must outlive parent: that is the point
+		select {
+		case <-parent.Done():
+			d.waitOps(context.WithoutCancel(parent), "stop", stopOpsWait)
+			cancel(context.Cause(parent))
+		case <-ctx.Done():
+		}
+	}()
 	d.mu.Lock()
 	d.restart = cancel
 	d.mu.Unlock()
@@ -452,21 +463,69 @@ func (d *Daemon) startingPhase() string {
 	return d.phase
 }
 
+// stopOpsWait is how long a stop waits for operations: under the unit's
+// TimeoutStopSec (60s), leaving time to stop.
+const stopOpsWait = 40 * time.Second
+
 // ErrRestart ends Run when the daemon asked to be started again in place
 // (a new config was applied). Running jobs keep going, as on any stop.
 var ErrRestart = errors.New("restart requested")
 
 // RequestRestart drains and ends Run with ErrRestart, after a moment so a
-// control request that caused it gets its answer first.
+// control request that caused it gets its answer first. It first waits, up
+// to opsWaitMax, for operations such as a cleanup to finish, and refuses new
+// ones meanwhile.
 func (d *Daemon) RequestRestart(reason string) {
 	time.AfterFunc(time.Second, func() {
+		d.waitOps(context.Background(), reason, opsWaitMax)
 		d.mu.Lock()
 		cancel := d.restart
 		d.mu.Unlock()
 		if cancel != nil {
 			cancel(fmt.Errorf("%w: %s", ErrRestart, reason))
+		} else {
+			d.ops.resume()
 		}
 	})
+}
+
+// waitOps refuses new operations and waits up to limit for running ones (or
+// until ctx ends). It returns what was running and whether it all finished.
+// The caller resumes operations if the restart does not happen.
+func (d *Daemon) waitOps(ctx context.Context, reason string, limit time.Duration) (names []string, finished bool) {
+	names, idle := d.ops.drain()
+	if idle == nil {
+		return nil, true
+	}
+	d.log.Info("restart waits for operations to finish", "reason", reason, "operations", names)
+	t := time.NewTimer(limit)
+	defer t.Stop()
+	select {
+	case <-idle:
+		d.log.Info("operations finished; restarting", "reason", reason)
+		return names, true
+	case <-t.C:
+	case <-ctx.Done():
+	}
+	d.log.Warn("operations still running; restarting anyway", "reason", reason, "operations", names)
+	return names, false
+}
+
+// quiesceLease is how long a quiesce keeps new operations refused: long
+// enough for the restart that asked for it, short enough that a restart
+// that never comes leaves the service taking cleanups again.
+const quiesceLease = 3 * time.Minute
+
+// quiesce serves a restart from outside (update, host add, setup): it
+// waits for running operations and refuses new ones for quiesceLease.
+func (d *Daemon) quiesce(ctx context.Context, req hookapi.QuiesceRequest) hookapi.QuiesceResponse {
+	wait := time.Duration(req.WaitSeconds) * time.Second
+	if wait <= 0 || wait > opsWaitMax {
+		wait = opsWaitMax
+	}
+	names, finished := d.waitOps(ctx, req.Reason, wait)
+	time.AfterFunc(quiesceLease, d.ops.resume)
+	return hookapi.QuiesceResponse{Operations: names, TimedOut: !finished}
 }
 
 // HostIDFile records the host id for CLI commands that run beside the daemon.

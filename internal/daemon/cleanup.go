@@ -46,6 +46,11 @@ func (d *Daemon) cleanup(ctx context.Context, req hookapi.CleanupRequest) hookap
 		picked[h] = append(picked[h], id)
 	}
 	if !req.DryRun {
+		end, err := d.ops.begin("cleanup")
+		if err != nil {
+			return hookapi.CleanupResponse{Error: err.Error()}
+		}
+		defer end()
 		d.log.Info("cleanup requested", "items", req.Items, "delete", req.Delete)
 	}
 	wait := time.Duration(req.WaitSeconds) * time.Second
