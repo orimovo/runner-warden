@@ -158,6 +158,10 @@ type Options struct {
 	// this host's ledger cannot fit them (macOS hosts too, despite the name).
 	// Their runners reserve nothing here.
 	LinuxHosts []RemoteHost
+	// WindowsHosts are the remote Windows hosts ([[windows.host]]), for
+	// Status only: Windows placement goes through VMNamed and RemoteVM.
+	// Slots is the host's max_concurrent.
+	WindowsHosts []RemoteHost
 	// HostsOnly lists OSes this machine cannot run: their jobs go to hosts.
 	HostsOnly map[core.OS]bool
 	// HostUp reports a remote host reachable. It runs under the scheduler
@@ -220,11 +224,12 @@ type RemoteHost struct {
 
 // HostUsage is one remote host's share in Status.
 type HostUsage struct {
-	Name     string `json:"name"`
-	Runners  int    `json:"runners"`
-	Slots    int    `json:"slots,omitempty"`
-	Reserved int64  `json:"reserved"`         // memory cost of its runners' jobs
-	Budget   int64  `json:"budget,omitempty"` // 0 = memory not checked
+	Name     string  `json:"name"`
+	OS       core.OS `json:"os,omitempty"`
+	Runners  int     `json:"runners"`
+	Slots    int     `json:"slots,omitempty"`
+	Reserved int64   `json:"reserved"`         // memory cost of its runners' jobs
+	Budget   int64   `json:"budget,omitempty"` // 0 = memory not checked
 }
 
 // OptionsFromConfig fills the config-driven fields. lanes lists every lane the
@@ -340,7 +345,7 @@ type JobStatus struct {
 	RunID    int64         `json:"run_id"`
 	State    JobState      `json:"state"`
 	Runner   string        `json:"runner,omitempty"`
-	Host     string        `json:"host,omitempty"` // linked host its runner is on; "" for this host or a Windows VM
+	Host     string        `json:"host,omitempty"` // linked host its runner is on (Linux, Mac or Windows host); "" for this host or a Windows VM
 	Cost     int64         `json:"cost"`
 	CPU      int64         `json:"cpu_milli,omitempty"`
 	Pinned   int           `json:"pinned_cores,omitempty"`

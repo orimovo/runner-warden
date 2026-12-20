@@ -1595,12 +1595,45 @@ func (s *Scheduler) hostHeld(h RemoteHost, rec *jobRec) bool {
 // hostUsage reports each remote host's runners and the memory their jobs
 // hold there, in config order.
 func (s *Scheduler) hostUsage() []HostUsage {
-	out := make([]HostUsage, 0, len(s.o.LinuxHosts))
+	out := make([]HostUsage, 0, len(s.o.LinuxHosts)+len(s.o.WindowsHosts))
 	for _, h := range s.o.LinuxHosts {
 		n, mem := s.hostLoad(h.Name)
-		out = append(out, HostUsage{Name: h.Name, Runners: n, Slots: h.Slots, Reserved: mem, Budget: h.Mem})
+		out = append(out, HostUsage{Name: h.Name, OS: hostOS(h), Runners: n, Slots: h.Slots, Reserved: mem, Budget: h.Mem})
+	}
+	for _, h := range s.o.WindowsHosts {
+		n := 0
+		for _, rr := range s.runners {
+			if s.runnerHost(rr) == h.Name {
+				n++
+			}
+		}
+		out = append(out, HostUsage{Name: h.Name, OS: core.Windows, Runners: n, Slots: h.Slots})
 	}
 	return out
+}
+
+func hostOS(h RemoteHost) core.OS {
+	if h.OS == "" {
+		return core.Linux
+	}
+	return h.OS
+}
+
+// runnerHost is the remote host rr runs on: its Linux or Mac host, or the
+// Windows host it was started for. "" for this host or a local Windows VM.
+func (s *Scheduler) runnerHost(rr *runnerRec) string {
+	if rr.host != "" {
+		return rr.host
+	}
+	if rr.lane.OS != core.Windows || !rr.remote || rr.machine == "" {
+		return ""
+	}
+	for _, h := range s.o.WindowsHosts {
+		if h.Name == rr.machine {
+			return h.Name
+		}
+	}
+	return ""
 }
 
 // warnHostOver logs when the job a remote runner took pushes its host past
@@ -1875,7 +1908,7 @@ func (s *Scheduler) Snapshot() Status {
 			}
 			if r.rr != nil {
 				js.Runner = r.rr.name
-				js.Host = r.rr.host
+				js.Host = s.runnerHost(r.rr)
 			}
 			ls.Jobs = append(ls.Jobs, js)
 		}
