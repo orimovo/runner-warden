@@ -25,6 +25,10 @@ type ops struct {
 	idle    chan struct{} // closed when the last running op ends while draining
 }
 
+// BeginOp records an operation a restart in place waits for, as begin does;
+// backends get it as their core.OpGuard.
+func (d *Daemon) BeginOp(name string) (end func(), err error) { return d.ops.begin(name) }
+
 // begin records an operation; end must be called when it finishes. It
 // refuses while a restart is waiting.
 func (o *ops) begin(name string) (end func(), err error) {

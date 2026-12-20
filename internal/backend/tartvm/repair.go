@@ -85,6 +85,11 @@ func (h *Host) repairVM(ctx context.Context) {
 		h.repairs.Done(name, core.MacOS, stepVM, errors.New("VM name or tart path is not shell-safe; start the VM yourself"))
 		return
 	}
+	end, ok := h.cfg.Guard.Begin("mac vm start")
+	if !ok {
+		return // a restart is waiting; the next probe tries again
+	}
+	defer end()
 	h.repairs.Start(name, core.MacOS, stepVM)
 	_, errs, code, err := h.cfg.Cmd.Command(ctx, "/bin/sh -s", startVMScript(h.cfg.Tart, h.cfg.VM))
 	if err == nil && code != 0 {

@@ -61,6 +61,9 @@ type Config struct {
 	// Setup is macos.setup: run in the guest before its next job whenever
 	// the guest has not run this exact script.
 	Setup string
+	// Guard tracks starting the VM and running macos.setup so a restart
+	// waits for them; nil tracks nothing.
+	Guard core.OpGuard
 }
 
 // Host drives one Mac's VM. It is up once the guest answered and holds a

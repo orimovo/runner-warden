@@ -18,6 +18,11 @@ func (h *Host) repairHost(ctx context.Context) bool {
 	if !h.repairs.Due(h.cfg.Name, core.StepHostSetup) {
 		return false
 	}
+	end, ok := h.cfg.Guard.Begin("linux host setup")
+	if !ok {
+		return false // a restart is waiting; the next probe tries again
+	}
+	defer end()
 	h.repairs.Start(h.cfg.Name, core.Linux, core.StepHostSetup)
 	checks := hostsetup.LinuxChecks(ctx, h.cfg.Cmd, h.cfg.Exec, h.distro())
 	fixed, err := hostsetup.AutoFix(ctx, checks)
@@ -38,6 +43,11 @@ func (h *Host) ensureKeepalive(ctx context.Context) {
 	if d == "" || h.keepaliveOK.Load() || !h.repairs.Due(h.cfg.Name, stepKeepalive) {
 		return
 	}
+	end, ok := h.cfg.Guard.Begin("wsl keepalive setup")
+	if !ok {
+		return
+	}
+	defer end()
 	h.repairs.Start(h.cfg.Name, core.Linux, stepKeepalive)
 	_, err := hostsetup.AutoFix(ctx, []hostsetup.Check{hostsetup.WSLKeepaliveCheck(ctx, h.cfg.Cmd, d)})
 	h.repairs.Done(h.cfg.Name, core.Linux, stepKeepalive, err)

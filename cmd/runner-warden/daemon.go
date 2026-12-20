@@ -115,6 +115,14 @@ func runDaemon(ctx context.Context, inst string) error {
 		guard := sessionGuard(ctx, cfg, log.With("component", "sessions"))
 		loops["sessions"] = func(ctx context.Context) error { guard.Loop(ctx); return ctx.Err() }
 	}
+	// Backends' own installs and VM starts are operations a restart waits
+	// for; d is set before any backend runs one.
+	opGuard := core.OpGuard(func(name string) (func(), error) {
+		if d == nil {
+			return func() {}, nil
+		}
+		return d.BeginOp(name)
+	})
 	syncer := configsync.New(configsync.Options{
 		Instance: cfg.Instance, Current: cfg, Log: log.With("component", "config-sync"),
 		Restart: func(reason string) { d.RequestRestart(reason) },
@@ -156,7 +164,7 @@ func runDaemon(ctx context.Context, inst string) error {
 				}
 				bs[core.Linux] = b
 				if len(cfg.Linux.Hosts) > 0 {
-					pool, err := newLinuxHosts(cfg, hostID, exe, b, ghcrToken, log)
+					pool, err := newLinuxHosts(cfg, hostID, exe, b, ghcrToken, opGuard, log)
 					if err != nil {
 						return nil, nil, err
 					}
@@ -192,7 +200,7 @@ func runDaemon(ctx context.Context, inst string) error {
 				localGC.Store(gc)
 			}
 			if cfg.MacOS.Enabled {
-				pool, err := newMacHosts(cfg, hostID, log)
+				pool, err := newMacHosts(cfg, hostID, opGuard, log)
 				if err != nil {
 					return nil, nil, err
 				}
@@ -301,7 +309,7 @@ func prepareCaches(caches []config.Cache) ([]string, map[string]string, error) {
 
 // newLinuxHosts wraps this host's Docker backend with the [[linux.host]]
 // machines, reached over SSH with linux.ssh_key_file.
-func newLinuxHosts(cfg *config.Config, hostID, exe string, local *docker.Backend, ghcrToken func() string, log *slog.Logger) (*hostpool.Pool, error) {
+func newLinuxHosts(cfg *config.Config, hostID, exe string, local *docker.Backend, ghcrToken func() string, guard core.OpGuard, log *slog.Logger) (*hostpool.Pool, error) {
 	signer, _, err := winvm.EnsureKey(cfg.Linux.SSHKeyFile)
 	if err != nil {
 		return nil, fmt.Errorf("linux host ssh key: %w", err)
@@ -316,7 +324,7 @@ func newLinuxHosts(cfg *config.Config, hostID, exe string, local *docker.Backend
 	for _, h := range cfg.Linux.Hosts {
 		hosts = append(hosts, linuxhost.NewHost(linuxhost.HostConfig{
 			Name: h.Name, Exec: h.Exec, Binary: h.Binary, Agent: agent, Version: version, Self: exe,
-			RegistryToken: ghcrToken,
+			RegistryToken: ghcrToken, Guard: guard,
 			Cmd: winvm.NewSSHCommander(winvm.SSHConfig{
 				Addr: h.SSHAddr(), User: h.SSHUser, Signer: signer,
 				KnownHosts: filepath.Join(cfg.StateDir, "linux", h.Name, "known_hosts"),
@@ -329,7 +337,7 @@ func newLinuxHosts(cfg *config.Config, hostID, exe string, local *docker.Backend
 
 // newMacHosts builds the macOS backend: [[macos.host]] Macs only, reached over
 // SSH with macos.ssh_key_file.
-func newMacHosts(cfg *config.Config, hostID string, log *slog.Logger) (*hostpool.Pool, error) {
+func newMacHosts(cfg *config.Config, hostID string, guard core.OpGuard, log *slog.Logger) (*hostpool.Pool, error) {
 	signer, _, err := winvm.EnsureKey(cfg.MacOS.SSHKeyFile)
 	if err != nil {
 		return nil, fmt.Errorf("mac host ssh key: %w", err)
@@ -339,7 +347,7 @@ func newMacHosts(cfg *config.Config, hostID string, log *slog.Logger) (*hostpool
 		hosts = append(hosts, tartvm.New(tartvm.Config{
 			Name: h.Name, VM: h.VM, Tart: h.Tart, GuestUID: h.GuestUID,
 			Instance: cfg.Instance, Prefix: cfg.Prefix, HostID: hostID, RunnerVersion: cfg.MacOS.RunnerVersion,
-			Setup: cfg.MacOS.Setup,
+			Setup: cfg.MacOS.Setup, Guard: guard,
 			Cmd: winvm.NewSSHCommander(winvm.SSHConfig{
 				Addr: h.SSHAddr(), User: h.SSHUser, Signer: signer,
 				KnownHosts: filepath.Join(cfg.StateDir, "macos", h.Name, "known_hosts"),

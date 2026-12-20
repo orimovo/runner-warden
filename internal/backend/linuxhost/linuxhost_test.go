@@ -83,6 +83,7 @@ type fakeSSH struct {
 
 	dockerInstalls int
 	aptBroken      bool
+	onInstall      func()
 }
 
 func (s *fakeSSH) Command(ctx context.Context, cmd, stdin string) (string, string, int, error) {
@@ -102,6 +103,9 @@ func (s *fakeSSH) Command(ctx context.Context, cmd, stdin string) (string, strin
 		return "0\nrunning\n" + docker + "\nx86_64\n", "", 0, nil
 	case strings.HasSuffix(cmd, " sh -s") && strings.Contains(stdin, "apt-get install"):
 		s.dockerInstalls++
+		if s.onInstall != nil {
+			s.onInstall()
+		}
 		if s.aptBroken {
 			return "", "E: Unable to locate package docker.io", 100, nil
 		}
@@ -272,5 +276,46 @@ func TestUnreachableHostIsNotRepaired(t *testing.T) {
 	_ = h.Probe(context.Background())
 	if len(h.Repairs()) != 0 {
 		t.Fatalf("%+v", h.Repairs())
+	}
+}
+
+// guardSpy is an OpGuard that records what ran under it and can refuse.
+type guardSpy struct {
+	refuse  bool
+	running map[string]bool // name -> running now
+	began   []string
+}
+
+func (g *guardSpy) guard(name string) (func(), error) {
+	if g.refuse {
+		return nil, errors.New("restarting")
+	}
+	if g.running == nil {
+		g.running = map[string]bool{}
+	}
+	g.began = append(g.began, name)
+	g.running[name] = true
+	return func() { g.running[name] = false }, nil
+}
+
+// The Docker install runs as an operation a restart waits for, and does not
+// start while a restart waits.
+func TestDockerInstallIsGuarded(t *testing.T) {
+	ssh := &fakeSSH{be: &fakeBackend{noDocker: true}}
+	h := newTestHost(t, ssh)
+	spy := &guardSpy{refuse: true}
+	h.cfg.Guard = spy.guard
+	_ = h.Probe(context.Background())
+	if ssh.dockerInstalls != 0 || len(h.Repairs()) != 0 {
+		t.Fatalf("no install while a restart waits: %d %+v", ssh.dockerInstalls, h.Repairs())
+	}
+	spy.refuse = false
+	var during bool
+	ssh.onInstall = func() { during = spy.running["linux host setup"] }
+	if err := h.Probe(context.Background()); err != nil || ssh.dockerInstalls != 1 {
+		t.Fatalf("installed: %v %d", err, ssh.dockerInstalls)
+	}
+	if !during || spy.running["linux host setup"] {
+		t.Fatal("the install is tracked while it runs and ended after")
 	}
 }

@@ -115,3 +115,40 @@ func (s silentGuest) Command(ctx context.Context, cmd, stdin string) (string, st
 	}
 	return s.f.Command(ctx, cmd, stdin)
 }
+
+// Starting the VM and running macos.setup are operations a restart waits
+// for; neither starts while a restart waits.
+func TestVMStartAndSetupAreGuarded(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	f := &vmFake{fakeMac: fakeMac{guestAt: now, version: "2.400.0"}, exists: true}
+	h := newVMHost(t, f, &now)
+	refuse := true
+	var began []string
+	h.cfg.Guard = func(name string) (func(), error) {
+		if refuse {
+			return nil, errors.New("restarting")
+		}
+		began = append(began, name)
+		return func() {}, nil
+	}
+	ctx := context.Background()
+	_ = h.Probe(ctx)
+	if len(f.agents) != 0 {
+		t.Fatal("no VM start while a restart waits")
+	}
+	h.cfg.Setup = "true\n"
+	if err := h.ensureSetup(ctx); err == nil {
+		t.Fatal("setup waits for the restart")
+	}
+	if r, ok := h.repairs.Get("mac", core.StepMacSetup); ok && r.State == core.RepairFailed {
+		t.Fatalf("waiting is not a failure: %+v", r)
+	}
+	refuse = false
+	_ = h.Probe(ctx)
+	if len(f.agents) != 1 || len(began) == 0 || began[0] != "mac vm start" {
+		t.Fatalf("started under the guard: %v %d", began, len(f.agents))
+	}
+	if err := h.ensureSetup(ctx); err != nil || began[len(began)-1] != "macos setup" {
+		t.Fatalf("setup under the guard: %v %v", began, err)
+	}
+}

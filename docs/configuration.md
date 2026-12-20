@@ -202,7 +202,7 @@ Every question has a flag (`--kind --address --user --name --targets --distro --
 
 ## Self-setup and repair
 
-runner-warden sets linked machines up and mends what is known to break by itself, so nobody signs in to fix a host. Each step's state is in `runner-warden status` (a `SETUP` table of steps not done, with the error and the next retry) and in the status sent to the cloud (`repairs`). A failed step is retried after 1 minute, doubling to 1 hour; a machine that does not answer leaves its step pending.
+runner-warden sets linked machines up and mends what is known to break by itself, so nobody signs in to fix a host. Each step's state is in `runner-warden status` (a `SETUP` table of steps not done, with the error and the next retry) and in the status sent to the cloud (`repairs`). A failed step is retried after 1 minute, doubling to 1 hour; a machine that does not answer leaves its step pending. Every step that installs something or starts a VM is an operation a restart in place waits for, and none starts while a restart is waiting.
 
 | Machine | Step | When | What it does |
 |---|---|---|---|

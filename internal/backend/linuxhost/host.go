@@ -39,6 +39,9 @@ type HostConfig struct {
 	Version string // this daemon's version; the host's agent must match
 	Self    string // this binary, installed on the host when it differs
 	Log     *slog.Logger
+	// Guard tracks the host's own installs (Docker Engine, the WSL
+	// keepalive) so a restart waits for them; nil tracks nothing.
+	Guard core.OpGuard
 	// RegistryToken returns the GitHub token for ghcr.io pulls; nil or ""
 	// for none.
 	RegistryToken func() string
