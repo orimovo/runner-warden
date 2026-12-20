@@ -23,6 +23,7 @@ type diskMac struct {
 	tools           string // scanToolsScript output
 	dirs            string // reconcile output
 	tart            string // tart list output
+	caches          string // guestCacheScript output
 	removed         []string
 }
 
@@ -40,6 +41,9 @@ func (f *diskMac) Command(ctx context.Context, cmd, stdin string) (string, strin
 	case strings.Contains(stdin, "printf 'tool"):
 		f.calls = append(f.calls, call{cmd, stdin})
 		return f.tools, "", 0, nil
+	case strings.Contains(stdin, "printf 'cache"):
+		f.calls = append(f.calls, call{cmd, stdin})
+		return f.caches, "", 0, nil
 	case strings.Contains(stdin, "printf 'dir"):
 		f.calls = append(f.calls, call{cmd, stdin})
 		return f.dirs, "", 0, nil

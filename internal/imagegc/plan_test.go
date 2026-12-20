@@ -21,7 +21,7 @@ type sizedDocker struct {
 }
 
 func (s *sizedDocker) DiskUsage(context.Context, types.DiskUsageOptions) (types.DiskUsage, error) {
-	return types.DiskUsage{BuildCache: s.cache}, nil
+	return types.DiskUsage{BuildCache: s.cache, LayersSize: 1000}, nil
 }
 
 func TestPlanRemovesNothing(t *testing.T) {
@@ -34,6 +34,7 @@ func TestPlanRemovesNothing(t *testing.T) {
 	}
 	s := &sizedDocker{fakeDocker: d, cache: []*build.CacheRecord{
 		{Size: 10, LastUsedAt: &old}, {Size: 20, LastUsedAt: &recent}, {Size: 40, InUse: true, LastUsedAt: &old}, {Size: 80, CreatedAt: old},
+		{Size: 500, Shared: true, LastUsedAt: &recent},
 	}}
 	c := newGC(t, s, nil, nil)
 	p, err := c.Plan(context.Background())
@@ -43,11 +44,16 @@ func TestPlanRemovesNothing(t *testing.T) {
 	if p.Images != 2 || p.ImageBytes != 150 || p.BuildCacheBytes != 90 || p.VolumesEnabled {
 		t.Fatalf("%+v", p)
 	}
+	// The totals are everything Docker holds; a shared record counts with
+	// the images.
+	if p.ImagesTotal != 1000 || p.BuildCacheTotal != 150 {
+		t.Fatalf("totals: %+v", p)
+	}
 	if len(d.removed) != 0 || d.cachePrune != 0 {
 		t.Fatal("a plan must remove nothing")
 	}
 	// Without DiskUsage the build cache size is unknown.
-	if p, _ := newGC(t, d, nil, nil).Plan(context.Background()); p.BuildCacheBytes != -1 {
+	if p, _ := newGC(t, d, nil, nil).Plan(context.Background()); p.BuildCacheBytes != -1 || p.ImagesTotal != -1 || p.BuildCacheTotal != -1 {
 		t.Fatalf("%+v", p)
 	}
 }

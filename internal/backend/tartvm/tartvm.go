@@ -105,7 +105,7 @@ func New(cfg Config) *Host {
 	}
 	return &Host{cfg: cfg, log: cfg.Log, version: strings.TrimPrefix(cfg.RunnerVersion, "v"),
 		active: map[string]bool{}, reported: map[string]bool{},
-		disk: core.HostDisk{Host: cfg.Name, Machine: cfg.Machine, GuestFree: -1, HostFree: -1, ToolCache: -1,
+		disk: core.HostDisk{Host: cfg.Name, Machine: cfg.Machine, GuestFree: -1, HostFree: -1, ToolCache: -1, GuestCaches: -1, AbandonedBytes: -1,
 			MinGuestFree: cfg.Disk.MinGuestFree, MinHostFree: cfg.Disk.MinHostFree,
 			ToolCacheMax: cfg.Disk.ToolCacheMax, ToolTarget: cfg.Disk.ToolCacheTarget}}
 }
