@@ -379,3 +379,40 @@ func TestSharedMachine(t *testing.T) {
 		}
 	}
 }
+
+// Repos name catalogue entries; the host config owns what they install.
+func TestToolCatalogue(t *testing.T) {
+	win := `prefix="my-ci"` + "\n[limits]\nmemory_budget=\"1GiB\"\n[linux]\nenabled=true\n[windows]\nenabled=true\n[[windows.host]]\nname=\"pc\"\naddress=\"pc\"\ntargets=[\"*\"]\n"
+	c, err := Load(write(t, win+"[[windows.package]]\nid=\"Python.Python.3.12\"\nname=\"python\"\non_demand=true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := c.Windows.Packages[0]; p.RepoName() != "python" || !p.OnDemand {
+		t.Fatalf("%+v", p)
+	}
+	mac := `prefix="my-ci"` + "\n[limits]\nmemory_budget=\"1GiB\"\n[linux]\nenabled=true\n[[target]]\norg=\"o\"\nos=[\"linux\",\"macos\"]\n[macos]\nenabled=true\n[[macos.host]]\nname=\"mac\"\naddress=\"m\"\nssh_user=\"me\"\nvm=\"v\"\ntargets=[\"o\"]\n"
+	mpkg := func(name, check, script string) string {
+		return "[[macos.package]]\nname=\"" + name + "\"\ncheck=\"" + check + "\"\nscript=\"" + script + "\"\non_demand=true\n"
+	}
+	c, err = Load(write(t, mac+mpkg("rustup", "~/.cargo/bin/rustup", "brew install rustup")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := c.MacOS.Packages[0]; p.Name != "rustup" || !p.OnDemand || p.Check != "~/.cargo/bin/rustup" {
+		t.Fatalf("%+v", p)
+	}
+	for name, s := range map[string]string{
+		"win name twice":  win + "[[windows.package]]\nid=\"A.B\"\nname=\"x\"\n[[windows.package]]\nid=\"C.D\"\nname=\"x\"\n",
+		"win bad name":    win + "[[windows.package]]\nid=\"A.B\"\nname=\"a b\"\n",
+		"mac no name":     mac + mpkg("", "~/x", "true"),
+		"mac name twice":  mac + mpkg("a", "~/x", "true") + mpkg("a", "~/y", "true"),
+		"mac no check":    mac + mpkg("a", "", "true"),
+		"mac quote check": mac + mpkg("a", "~/x'; rm -rf ~", "true"),
+		"mac no script":   mac + mpkg("a", "~/x", ""),
+		"mac heredoc end": mac + "[[macos.package]]\nname=\"a\"\ncheck=\"~/x\"\nscript=\"\"\"\n" + MacSetupEnd + "\n\"\"\"\n",
+	} {
+		if _, err := Load(write(t, s)); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+}

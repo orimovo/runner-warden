@@ -3,11 +3,13 @@ package daemon
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/orimovo/runner-warden/internal/admission"
+	"github.com/orimovo/runner-warden/internal/config"
 	"github.com/orimovo/runner-warden/internal/core"
 	gh "github.com/orimovo/runner-warden/internal/github"
 	"github.com/orimovo/runner-warden/internal/repoconf"
@@ -43,25 +45,39 @@ type repoConfs struct {
 }
 
 // runnerImage picks the runner image for a grant: a [[cost]] rule image
-// first, then the repo's .github/runner-warden.yml when the host allows the
-// image. "" means the backend default.
+// first, then the repo's .github/runner-warden.yml: its image when the host
+// allows it, else the [[linux.build]] its tools.linux names. "" means the
+// backend default.
 func (d *Daemon) runnerImage(ctx context.Context, g scheduler.Grant) string {
 	if g.Image != "" {
 		return g.Image
 	}
 	j := g.Job
-	if len(d.cfg.Linux.AllowedImages) == 0 || j.Owner == "" || j.Repo == "" {
+	if (len(d.cfg.Linux.AllowedImages) == 0 && len(d.cfg.Linux.Builds) == 0) || j.Owner == "" || j.Repo == "" {
 		return ""
 	}
-	img := d.repoConf(ctx, j).ImageFor(admission.WorkflowFile(j.WorkflowRef), j.Name)
-	if img == "" {
-		return ""
-	}
-	if !repoconf.Allowed(img, d.cfg.Linux.AllowedImages) {
+	f := d.repoConf(ctx, j)
+	if img := f.ImageFor(admission.WorkflowFile(j.WorkflowRef), j.Name); img != "" && len(d.cfg.Linux.AllowedImages) > 0 {
+		if repoconf.Allowed(img, d.cfg.Linux.AllowedImages) {
+			return img
+		}
 		d.log.Warn("repo image not in linux.allowed_images, using default", "repo", j.Owner+"/"+j.Repo, "image", img)
-		return ""
 	}
-	return img
+	for _, t := range f.ToolsFor(string(core.Linux)) {
+		if slices.ContainsFunc(d.cfg.Linux.Builds, func(b config.LinuxBuild) bool { return b.Name == t }) {
+			return t // a build name: the caller resolves it to its tag
+		}
+		d.log.Warn("repo names a linux tool the host config does not build", "repo", j.Owner+"/"+j.Repo, "tool", t)
+	}
+	return ""
+}
+
+// repoTools are the tool names the job's repo asks for on os.
+func (d *Daemon) repoTools(ctx context.Context, j core.Job, os core.OS) []string {
+	if j.Owner == "" || j.Repo == "" {
+		return nil
+	}
+	return d.repoConf(ctx, j).ToolsFor(string(os))
 }
 
 // workflowRef returns the git ref the job's workflow came from when the

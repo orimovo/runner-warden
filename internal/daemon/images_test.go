@@ -115,3 +115,29 @@ func TestKeepToolsFromRepo(t *testing.T) {
 		}
 	}
 }
+
+// tools.linux names a [[linux.build]]: a build the host declares needs no
+// allowed_images entry; a name it does not build is ignored.
+func TestRunnerImageFromRepoTools(t *testing.T) {
+	api := &fileAPI{fakeAPI: &fakeAPI{}, body: "tools:\n  linux: [android]\n  windows: [rustup]\n"}
+	d := imageDaemon(api)
+	d.cfg.Linux.Builds = []config.LinuxBuild{{Name: "android", Packages: []string{"unzip"}}}
+	ctx := context.Background()
+	if got := d.runnerImage(ctx, grantFor("test")); got != "android" {
+		t.Fatalf("build name: %q", got)
+	}
+	if got := d.repoTools(ctx, grantFor("test").Job, core.Windows); len(got) != 1 || got[0] != "rustup" {
+		t.Fatalf("windows tools: %v", got)
+	}
+	api2 := &fileAPI{fakeAPI: &fakeAPI{}, body: "tools:\n  linux: [nope]\n"}
+	d2 := imageDaemon(api2)
+	d2.cfg.Linux.Builds = d.cfg.Linux.Builds
+	if got := d2.runnerImage(ctx, grantFor("test")); got != "" {
+		t.Fatalf("unknown build used: %q", got)
+	}
+	// Nothing to pick from: the repo file is not even read.
+	api3 := &fileAPI{fakeAPI: &fakeAPI{}, body: "tools:\n  linux: [android]\n"}
+	if got := imageDaemon(api3).runnerImage(ctx, grantFor("test")); got != "" || api3.calls != 0 {
+		t.Fatalf("%q %d", got, api3.calls)
+	}
+}

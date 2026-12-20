@@ -122,14 +122,15 @@ type Pool struct {
 	vms        map[string]config.WindowsVM
 	order      []string
 	up         map[string]bool
-	ready      map[string]bool      // ssh answered since the container started
-	claims     map[string]int       // Pick claims not yet started, per member
-	stopping   map[string]bool      // VMs being stopped: Pick keeps away
-	pkgDone    map[string]string    // vm -> packagesKey last ensured
-	pkgMu      sync.Mutex           // one EnsurePackages at a time
-	pkgChecked map[string]time.Time // vm -> when windows.package was last ensured
-	setupKeys  map[string]string    // host -> hostSetupKey it was last set up with
-	repairs    *repair.Tracker      // self-setup steps per member, shown in status
+	ready      map[string]bool                 // ssh answered since the container started
+	claims     map[string]int                  // Pick claims not yet started, per member
+	stopping   map[string]bool                 // VMs being stopped: Pick keeps away
+	pkgDone    map[string]string               // vm -> packagesKey last ensured
+	pkgMu      sync.Mutex                      // one EnsurePackages at a time
+	pkgChecked map[string]time.Time            // vm -> when windows.package was last ensured
+	setupKeys  map[string]string               // host -> hostSetupKey it was last set up with
+	repairs    *repair.Tracker                 // self-setup steps per member, shown in status
+	toolsAt    map[string]map[string]time.Time // vm -> package id -> last found or installed for a repo
 	rust       toolchain.Machines
 	rustPruned map[string]time.Time // vm -> last toolchain prune
 	lastActive map[string]time.Time
@@ -232,7 +233,8 @@ func newPool(cfg Config, api dockerAPI, exec func(config.WindowsVM) (Exec, error
 		vms: map[string]config.WindowsVM{}, up: map[string]bool{}, ready: map[string]bool{},
 		claims: map[string]int{}, stopping: map[string]bool{}, lastActive: map[string]time.Time{}, pkgDone: map[string]string{},
 		pkgChecked: map[string]time.Time{}, setupKeys: map[string]string{}, repairs: repair.New(),
-		held: map[string]heldSlot{}, runners: map[string]*runnerRec{}, execs: map[string]Exec{}, logBytes: map[string]int64{}, vmLocks: map[string]*sync.Mutex{},
+		toolsAt: map[string]map[string]time.Time{},
+		held:    map[string]heldSlot{}, runners: map[string]*runnerRec{}, execs: map[string]Exec{}, logBytes: map[string]int64{}, vmLocks: map[string]*sync.Mutex{},
 		version: cfg.Windows.RunnerVersion,
 	}
 	for _, v := range cfg.Windows.Members() {

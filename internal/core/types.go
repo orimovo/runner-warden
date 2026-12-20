@@ -95,6 +95,10 @@ type RunnerSpec struct {
 	// backends install on the machine before the runner starts; nil when it
 	// pins none. (Linux pre-installs into the scope's cache instead.)
 	Rust *RustPin
+	// Tools are the catalogue names the job's repo asks for on this OS
+	// (tools in .github/runner-warden.yml); Windows and macOS install the
+	// missing ones before the runner starts. Unknown names are skipped.
+	Tools []string
 }
 
 // RustPin is a validated rust-toolchain.toml, ready to install.

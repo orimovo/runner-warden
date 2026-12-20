@@ -674,6 +674,7 @@ func (d *Daemon) StartRunner(ctx context.Context, l scheduler.LaneKey, g schedul
 		d.preinstallRust(ctx, l, g, scope, spec.Image)
 	} else {
 		spec.Rust = d.rustPin(ctx, g.Job)
+		spec.Tools = d.repoTools(ctx, g.Job, l.OS)
 	}
 	var vm string
 	if l.OS == core.Windows {

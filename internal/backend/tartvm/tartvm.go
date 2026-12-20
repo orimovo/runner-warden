@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/orimovo/runner-warden/internal/config"
 	"github.com/orimovo/runner-warden/internal/console"
 	"github.com/orimovo/runner-warden/internal/core"
 	"github.com/orimovo/runner-warden/internal/naming"
@@ -61,6 +62,9 @@ type Config struct {
 	// Setup is macos.setup: run in the guest before its next job whenever
 	// the guest has not run this exact script.
 	Setup string
+	// Packages is macos.package: installed in the guest before a job when
+	// their check path is missing (on_demand ones only for repos naming them).
+	Packages []config.MacPackage
 }
 
 // Host drives one Mac's VM. It is up once the guest answered and holds a
@@ -317,7 +321,8 @@ func (h *Host) Start(ctx context.Context, spec core.RunnerSpec) (core.Handle, er
 	if err := h.ensureSetup(ctx); err != nil {
 		h.log.Warn("mac guest setup failed before a job", "host", h.cfg.Name, "error", err.Error())
 	}
-	h.ensureRust(ctx, spec.Rust)                 // after setup, which may install rustup
+	h.ensurePackages(ctx, spec.Tools)
+	h.ensureRust(ctx, spec.Rust)                 // after setup and packages, which may install rustup
 	esc := strings.ReplaceAll(runCmd, "$", `\$`) // the heredoc expands only $D
 	script := strings.Replace(pruneScript, "PRUNE_KB", strconv.Itoa(pruneBelowKB), 1) + h.pinScript(spec.KeepTools) + `set -e
 D=` + h.dir(spec.Name) + `

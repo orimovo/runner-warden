@@ -143,7 +143,8 @@ func (p *Pool) Start(ctx context.Context, spec core.RunnerSpec) (core.Handle, er
 	if err := p.ensureRunnerDir(ctx, v, slotDir(p.cfg.Windows.RunnerDir, slot)); err != nil {
 		return fail(err)
 	}
-	p.ensureRust(ctx, v, spec.Rust)
+	p.ensureTools(ctx, v, spec.Tools)
+	p.ensureRust(ctx, v, spec.Rust) // after tools, which may install rustup
 	if s, ok := p.sampleVM(ctx, v); ok {
 		p.mu.Lock()
 		rec.CPUBase, rec.IOBase = s.cpu, s.io

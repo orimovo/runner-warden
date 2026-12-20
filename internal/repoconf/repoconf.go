@@ -7,6 +7,10 @@
 //	    image: ghcr.io/acme/android-ci:1
 //	keep_tools:                       # tool cache entries VM hosts never trim
 //	  - flutter/custom-*              # tool, or tool/version (path.Match)
+//	tools:                            # names from the host's catalogue
+//	  windows: [rustup, python]       # [[windows.package]]
+//	  macos: [rustup]                 # [[macos.package]]
+//	  linux: [android]                # one [[linux.build]]
 //
 // The first matching jobs entry wins, then image. The host decides which
 // images are acceptable (linux.allowed_images).
@@ -37,6 +41,39 @@ type File struct {
 	// KeepTools are tool-cache entries ("tool" or "tool/version" patterns)
 	// that a VM host keeps while this repo runs jobs there.
 	KeepTools []string `yaml:"keep_tools"`
+	// Tools names, per OS, what the job's machine installs first. Only
+	// names: what each installs is in the host config (docs/repo-tools.md).
+	Tools Tools `yaml:"tools"`
+}
+
+// Tools are tool names per OS.
+type Tools struct {
+	Windows []string `yaml:"windows"`
+	MacOS   []string `yaml:"macos"`
+	Linux   []string `yaml:"linux"`
+}
+
+// maxTools caps the names per OS.
+const maxTools = 20
+
+// toolName is a catalogue name: no globs, no paths, nothing a shell reads.
+var toolName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$`)
+
+// ToolsFor returns the names the repo asks for on os ("windows", "macos",
+// "linux"); nil for none or no file.
+func (f *File) ToolsFor(os string) []string {
+	if f == nil {
+		return nil
+	}
+	switch os {
+	case "windows":
+		return f.Tools.Windows
+	case "macos":
+		return f.Tools.MacOS
+	case "linux":
+		return f.Tools.Linux
+	}
+	return nil
 }
 
 // maxKeepTools caps keep_tools; a repo pins a few SDKs, not a cache.
@@ -83,6 +120,22 @@ func Parse(b []byte) (*File, error) {
 		if !ValidToolPattern(p) {
 			return nil, fmt.Errorf("runner-warden.yml: keep_tools[%d] %q: want tool or tool/version (globs allowed)", i, p)
 		}
+	}
+	for _, t := range []struct {
+		os    string
+		names []string
+	}{{"windows", f.Tools.Windows}, {"macos", f.Tools.MacOS}, {"linux", f.Tools.Linux}} {
+		if len(t.names) > maxTools {
+			return nil, fmt.Errorf("runner-warden.yml: tools.%s: at most %d names", t.os, maxTools)
+		}
+		for i, n := range t.names {
+			if !toolName.MatchString(n) {
+				return nil, fmt.Errorf("runner-warden.yml: tools.%s[%d] %q: want a name from the host's catalogue", t.os, i, n)
+			}
+		}
+	}
+	if len(f.Tools.Linux) > 1 {
+		return nil, errors.New("runner-warden.yml: tools.linux: name one [[linux.build]]")
 	}
 	for i, j := range f.Jobs {
 		if _, _, ok := split(j.Match); !ok {

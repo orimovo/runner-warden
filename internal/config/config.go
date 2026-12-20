@@ -453,6 +453,28 @@ type WindowsPackage struct {
 	// Check is a path that exists once the package is installed; %VARS% are
 	// expanded for the SSH user, e.g. "%USERPROFILE%\\.cargo\\bin\\rustup.exe".
 	Check string `toml:"check"`
+	// Name is what a repo's tools.windows calls it; default ID.
+	Name string `toml:"name"`
+	// OnDemand installs it only on machines whose jobs' repos name it,
+	// not on every VM and host.
+	OnDemand bool `toml:"on_demand"`
+}
+
+// RepoName is the name a repo's tools.windows uses for the package.
+func (p WindowsPackage) RepoName() string {
+	if p.Name != "" {
+		return p.Name
+	}
+	return p.ID
+}
+
+// MacPackage is a tool a [[macos.host]]'s guest gets before a job: Script
+// runs (zsh -l -e, as the guest user) when Check does not exist.
+type MacPackage struct {
+	Name     string `toml:"name"`      // what a repo's tools.macos calls it
+	Check    string `toml:"check"`     // a path in the guest; a leading ~/ is the guest user's home
+	Script   string `toml:"script"`    // installs it
+	OnDemand bool   `toml:"on_demand"` // only for jobs whose repo names it
 }
 
 // Direct reports whether the package is downloaded rather than installed
@@ -612,6 +634,9 @@ type MacOS struct {
 	// login shell and -e, whenever the guest has not run this exact script
 	// (a new VM, or an edited script). Write it to be safe to run again.
 	Setup string `toml:"setup"`
+	// Packages are installed in each guest before a job when missing:
+	// every one, or with on_demand only those the job's repo names.
+	Packages []MacPackage `toml:"package"`
 }
 
 // MacSetupEnd ends the heredoc that carries macos.setup into the guest; the
@@ -1214,6 +1239,13 @@ func (c *Config) Validate() error {
 			add("windows.package %q: listed twice", p.ID)
 		}
 		pkgIDs[p.ID] = true
+		if p.Name != "" && !shellSafe(p.Name) {
+			add("windows.package %q: name must be letters, digits, '.', '-' and '_'", p.ID)
+		}
+		if n := p.RepoName(); n != p.ID && pkgIDs["name:"+n] {
+			add("windows.package %q: name %q is used twice", p.ID, n)
+		}
+		pkgIDs["name:"+p.RepoName()] = true
 		for _, f := range []struct{ name, v string }{{"override", p.Override}, {"args", p.Args}, {"check", p.Check}, {"url", p.URL}} {
 			if strings.ContainsAny(f.v, "'`\n\r") {
 				add("windows.package %q: %s must not contain quotes or newlines", p.ID, f.name)
@@ -1236,6 +1268,24 @@ func (c *Config) Validate() error {
 		}
 		if p.Override != "" {
 			add("windows.package %q: override is for winget; use args with url", p.ID)
+		}
+	}
+	macPkgs := map[string]bool{}
+	for i, p := range c.MacOS.Packages {
+		if !shellSafe(p.Name) || macPkgs[p.Name] {
+			add("macos.package[%d]: name must be unique letters, digits, '.', '-' and '_'", i)
+		}
+		macPkgs[p.Name] = true
+		if p.Check == "" || strings.ContainsAny(p.Check, "'\n\r") {
+			add("macos.package %q: check must name a path (no quotes or newlines) that exists once it is installed", p.Name)
+		}
+		if strings.TrimSpace(p.Script) == "" || len(p.Script) > maxMacSetup {
+			add("macos.package %q: script must install it, in at most %d bytes", p.Name, maxMacSetup)
+		}
+		for _, l := range strings.Split(p.Script, "\n") {
+			if strings.TrimSpace(l) == MacSetupEnd {
+				add("macos.package %q: script must not hold a line %s", p.Name, MacSetupEnd)
+			}
 		}
 	}
 	if len(c.MacOS.Setup) > maxMacSetup {
