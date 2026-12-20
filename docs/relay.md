@@ -25,11 +25,11 @@ up by hand.
 | # | Decision | Status |
 |---|---|---|
 | D1 | Enrol: "Add machine" in Cloud, signed in with an Orimovo passkey, gives a one-time code; `runner-warden join <code>` gives the machine its own token | Agreed |
-| D2 | Transport: one outbound WebSocket, not the 25 s long-poll | Agreed (WebSocket over SSE: Proposed, see [Transport](#transport)) |
+| D2 | Transport: one outbound WebSocket, not the 25 s long-poll | Agreed |
 | D3 | End to end: the machine trusts only the warden's key from enrolment; a hacked Cloud can drop traffic, never run anything | Agreed |
 | D4 | Fallback: SSH direct while it answers; relay when it doesn't | Agreed |
-| D5 | Carry **SSH itself** over the relay, so SSH's keys give D3 | Proposed |
-| D6 | One WebSocket per SSH connection, paired in Cloud by a stream id | Proposed |
+| D5 | Carry **SSH itself** over the relay, so SSH's keys give D3 | Agreed |
+| D6 | One WebSocket per SSH connection, paired in Cloud by a one-use stream id | Agreed |
 | D7 | Phase 1 forwards to the machine's own sshd (OpenSSH, Remote Login stay). A built-in SSH server is phase 2 | Agreed |
 | D8 | `join` checks keys: the warden shows a short code, the user confirms the same code on the machine (T7) | Agreed |
 | D9 | "Add machine" needs a fresh passkey sign-in | Agreed |
@@ -38,7 +38,7 @@ up by hand.
 | D12 | Ask kscript-lang for binary WebSocket messages; base64 until then | Agreed |
 | D13 | Per-host `transport = auto \| ssh \| relay` | Agreed |
 
-Decided by the user on 2026-12-20 (D7–D13). ⚠️ A separate security review is
+Decided by the user on 2026-12-20 (D5–D13). ⚠️ A separate security review is
 still required before any build.
 
 ## Why SSH over the relay (D5)
@@ -49,7 +49,7 @@ call). Linux, WSL, Windows and Mac hosts, `host add` and `doctor` all use it.
 
 | Option | Work | End-to-end security | Verdict |
 |---|---|---|---|
-| A. SSH bytes through the relay | swap the `net.Dialer` for a relay dialer; backends unchanged | SSH: warden key signs, machine host key pinned, Cloud sees ciphertext only, replay impossible | **Proposed** |
+| A. SSH bytes through the relay | swap the `net.Dialer` for a relay dialer; backends unchanged | SSH: warden key signs, machine host key pinned, Cloud sees ciphertext only, replay impossible | **Agreed (D5)** |
 | B. New signed command protocol | redo every backend's remote calls (docker, tart exec, PowerShell, file copy) as typed messages | Ed25519 per message, our own replay and ordering rules | Too much new code, more to get wrong |
 
 Option A meets D3 with nothing new to invent: SSH user auth is a signature by
@@ -82,7 +82,7 @@ pending`), not only by a Cloud page, which a hacked Cloud could fake.
 |---|---|
 | Long-poll (today) | No. Command latency is in fact ≤1 s (Cloud checks the DB each second), but SSH needs a full-duplex byte stream with many small round trips |
 | SSE | Server→client only; client→server would need a POST per frame. Two channels for one stream |
-| **WebSocket** | Full duplex, one connection, KScript 0.71 has `Socket` routes. **Proposed** |
+| **WebSocket** | Full duplex, one connection, KScript 0.71 has `Socket` routes. **Agreed** |
 
 Flow:
 
@@ -169,10 +169,9 @@ N=3000 IDLE=70 node client.mjs   # Node 24 WebSocket client
 Not tested: through Caddy/TLS on the real server, real WAN latency, many
 machines at once, SSH actually running over it.
 
-## Open questions
+## Left for later
 
-| # | Question |
-|---|---|
-| Q1 | D5 (SSH over the relay) and D6 (one socket per SSH connection) are still proposals: confirm before the build |
-| Q2 | Can account.orimovo.co.uk prove a fresh passkey to Cloud (OIDC `amr`, `max_age`)? D9 needs it; check during the build |
-| Q3 | Phase 2 built-in SSH server: which account runs commands on Windows (SYSTEM or an admin user) and on the Mac (tart user)? |
+| # | Question | When |
+|---|---|---|
+| Q2 | Can account.orimovo.co.uk prove a fresh passkey to Cloud (OIDC `amr`, `max_age`)? D9 needs it | Checked during the build |
+| Q3 | Phase 2 built-in SSH server: which account runs commands on Windows (SYSTEM or an admin user) and on the Mac (tart user)? | Phase 2 |
