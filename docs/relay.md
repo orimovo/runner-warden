@@ -18,10 +18,14 @@ The runner-warden side waits too.
 kscript-lang plan steps (orimovo/kscript-lang#160): WebSocket routes 22,
 timers and test client 23, Ed25519 20, OIDC 21, release fixture 25. The key
 check polls (`204` at once, every 2 s), so no long-poll is needed.
+Binary frames are step 26 (after 22, 23) and not part of the restart:
+stream sockets declare `X-RW-Frames: 1` (base64 text, at the restart) or `2`
+(binary, once step 26 lands); Cloud converts when the two sides differ, so
+both work during the switch (D12).
 
 Then: Cloud side first, then `join` and the relay dialer here, then one real
-machine (ovh-ci-1) with `transport = auto`. Binary frames (D12) are wanted
-but don't block the restart.
+machine (ovh-ci-1) with `transport = auto`. Binary frames (D12) don't block
+the restart.
 
 Labels: **Agreed** = the user asked for it (2026-12-20). **Proposed** = this
 doc's suggestion, open to change. **Open** = needs a decision.
