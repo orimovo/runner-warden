@@ -196,6 +196,7 @@ func agentDiskGC(ctx context.Context, req linuxhost.Request) linuxhost.Response 
 			return resp
 		}
 		out.Images, out.ImageBytes, out.BuildCacheBytes = p.Images, p.ImageBytes, p.BuildCacheBytes
+		out.Totals, out.ImagesTotal, out.BuildCacheTotal = true, p.ImagesTotal, p.BuildCacheTotal
 	} else {
 		var mu sync.Mutex
 		ctx := core.WithCmdLog(ctx, func(l string) {

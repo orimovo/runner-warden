@@ -14,6 +14,10 @@ type Plan struct {
 	ImageBytes      int64    `json:"image_bytes"`
 	ImageRefs       []string `json:"image_refs,omitempty"`
 	BuildCacheBytes int64    `json:"build_cache_bytes"` // -1 when Docker can't say
+	// ImagesTotal and BuildCacheTotal are what all of Docker's images and
+	// its whole build cache take up; -1 when Docker can't say.
+	ImagesTotal     int64    `json:"images_total"`
+	BuildCacheTotal int64    `json:"build_cache_total"`
 	Volumes         []string `json:"volumes,omitempty"` // only when volume gc is on
 	VolumesEnabled  bool     `json:"volumes_enabled,omitempty"`
 }
@@ -38,7 +42,7 @@ type diskUsager interface {
 // are each image's own layers (not those it shares with another image), so
 // a pass frees at least that much.
 func (c *Collector) Plan(ctx context.Context) (Plan, error) {
-	p := Plan{BuildCacheBytes: -1, VolumesEnabled: c.cfg.Volumes.Enabled}
+	p := Plan{BuildCacheBytes: -1, ImagesTotal: -1, BuildCacheTotal: -1, VolumesEnabled: c.cfg.Volumes.Enabled}
 	cands, err := c.candidates(ctx)
 	if err != nil {
 		return p, err
@@ -48,9 +52,12 @@ func (c *Collector) Plan(ctx context.Context) (Plan, error) {
 		p.ImageBytes += cand.size
 		p.ImageRefs = append(p.ImageRefs, cand.refs...)
 	}
-	if du, ok := c.cfg.Docker.(diskUsager); ok && c.cfg.UnusedFor > 0 {
-		if u, err := du.DiskUsage(ctx, types.DiskUsageOptions{Types: []types.DiskUsageObject{types.BuildCacheObject}}); err == nil {
-			p.BuildCacheBytes = prunableCache(u.BuildCache, c.cfg.Now().Add(-c.cfg.UnusedFor))
+	if du, ok := c.cfg.Docker.(diskUsager); ok {
+		if u, err := du.DiskUsage(ctx, types.DiskUsageOptions{Types: []types.DiskUsageObject{types.ImageObject, types.BuildCacheObject}}); err == nil {
+			p.ImagesTotal, p.BuildCacheTotal = u.LayersSize, cacheTotal(u.BuildCache)
+			if c.cfg.UnusedFor > 0 {
+				p.BuildCacheBytes = prunableCache(u.BuildCache, c.cfg.Now().Add(-c.cfg.UnusedFor))
+			}
 		}
 	}
 	if c.cfg.Volumes.Enabled {
@@ -63,6 +70,18 @@ func (c *Collector) Plan(ctx context.Context) (Plan, error) {
 		}
 	}
 	return p, nil
+}
+
+// cacheTotal is the build cache's own size: records shared with images are
+// counted with the images.
+func cacheTotal(recs []*build.CacheRecord) int64 {
+	var n int64
+	for _, r := range recs {
+		if r != nil && !r.Shared {
+			n += r.Size
+		}
+	}
+	return n
 }
 
 // prunableCache is the build cache a prune of records unused since cutoff

@@ -97,6 +97,20 @@ caches, config-sync state, and the GitHub link's login (never its token).
 after a `cleanup.plan` command or once a `cleanup` command's result is sent
 (the host plans again, so what it removed no longer shows).
 
+Each plan host also says what runner-warden keeps on its disk, for the
+Storage page:
+
+| Field | Meaning |
+|---|---|
+| `machine` | The computer whose disk `free`/`size` are (hosts on one Mac share it) |
+| `inside` | The machine whose disk holds this one's (a Windows VM on a Linux host): count it there |
+| `usage` | `[{kind, label, bytes, within?, unused?}]`: kinds `tart-vm`, `tart-image`, `tool-cache`, `guest-caches`, `docker-images`, `docker-build-cache`, `auto-cache`, `windows-vm`, `windows-work` |
+| `used` | Total of `usage`, each byte once: an entry with `within` sits inside another (a guest's caches inside its VM's disk) |
+| `items[].detail` | Where the item is and what deleting it does, in plain words |
+
+A tart VM or image runner-warden does not use is both a `usage` entry with
+`unused` and a `confirm` item, listed once per Mac.
+
 Answer:
 
 ```json
