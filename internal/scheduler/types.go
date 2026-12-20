@@ -411,6 +411,7 @@ type JobStatus struct {
 // HeldReason is a config cap that holds a job back while machines may be free.
 type HeldReason string
 
+// Held reasons.
 const (
 	HeldTargetMax HeldReason = "target_max" // its [[target]] has max runners
 	HeldRuleMax   HeldReason = "rule_max"   // its [[cost]] rule has max_concurrent jobs

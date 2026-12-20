@@ -16,7 +16,7 @@ func hostSize() (mem int64, cpus int) {
 
 // memTotal parses the MemTotal line of a /proc/meminfo file, in bytes.
 func memTotal(path string) int64 {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // /proc/meminfo, or a test file
 	if err != nil {
 		return 0
 	}
