@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/orimovo/runner-warden/internal/core"
 )
 
 func open(t *testing.T) (*Store, string) {
@@ -175,5 +177,24 @@ func TestJournalAppendOnly(t *testing.T) {
 	setup, _ := s.Journal("setup")
 	if len(all) != 3 || len(setup) != 2 || setup[1].Status != StepDone || setup[1].Data != `{"ok":true}` || all[0].ID >= all[1].ID {
 		t.Fatalf("%+v", all)
+	}
+}
+
+func TestWaitingJobsAreTakenOnce(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	want := []core.LaneJob{{Lane: 2, Job: core.Job{JobID: "j1", Name: "big", ScaleSet: core.ScaleSetKey{Target: core.Target{Owner: "a", Repo: "r"}, OS: core.Linux}}}}
+	if err := s.SaveWaitingJobs(want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.TakeWaitingJobs()
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got=%+v err=%v", got, err)
+	}
+	if again, err := s.TakeWaitingJobs(); err != nil || len(again) != 0 {
+		t.Fatalf("again=%+v err=%v", again, err)
 	}
 }
