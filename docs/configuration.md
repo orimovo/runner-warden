@@ -449,7 +449,7 @@ USER runner
 
 ## Build tools
 
-Declare what jobs need; runner-warden installs it, so new machines need nothing by hand.
+Declare what jobs need; runner-warden installs it, so new machines need nothing by hand. A repo can also ask for tools from this catalogue in its `.github/runner-warden.yml` (`tools:` per OS, names only); entries with `on_demand = true` are installed only where such a repo's jobs run. See [Per-repo tools](repo-tools.md).
 
 | OS | Declare | runner-warden does |
 |---|---|---|

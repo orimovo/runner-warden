@@ -763,6 +763,7 @@ func (d *Daemon) StartRunner(ctx context.Context, l scheduler.LaneKey, g schedul
 		d.preinstallRust(ctx, l, g, scope, spec.Image)
 	} else {
 		spec.Rust = d.rustPin(ctx, g.Job)
+		spec.Tools = d.repoTools(ctx, g.Job, l.OS)
 	}
 	var vm string
 	if l.OS == core.Windows {
@@ -783,12 +784,16 @@ func (d *Daemon) StartRunner(ctx context.Context, l scheduler.LaneKey, g schedul
 			return "", fmt.Errorf("windows vm %s: %w", vm, err)
 		}
 		// The job may need them: install windows.package before it starts.
+		// A restart waits for the install; while one is waiting the job
+		// starts without it.
 		if d.win.NeedsPackages(vm) {
-			if got, err := d.win.EnsurePackages(ctx, vm); err != nil {
-				d.log.Warn("windows packages failed before a job", "vm", vm, "error", err.Error())
-			} else if len(got) > 0 {
-				d.log.Info("windows packages installed", "vm", vm, "packages", got)
-			}
+			d.tracked("windows packages", func() {
+				if got, err := d.win.EnsurePackages(ctx, vm); err != nil {
+					d.log.Warn("windows packages failed before a job", "vm", vm, "error", err.Error())
+				} else if len(got) > 0 {
+					d.log.Info("windows packages installed", "vm", vm, "packages", got)
+				}
+			})
 		}
 		spec.Env[WindowsVMEnv] = vm
 	}

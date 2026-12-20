@@ -87,3 +87,42 @@ func TestKeepTools(t *testing.T) {
 		}
 	}
 }
+
+func TestTools(t *testing.T) {
+	f, err := Parse([]byte("tools:\n  windows: [rustup, python]\n  macos: [rustup]\n  linux: [android]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.ToolsFor("windows"); len(got) != 2 || got[1] != "python" {
+		t.Fatalf("%v", got)
+	}
+	if f.ToolsFor("macos")[0] != "rustup" || f.ToolsFor("linux")[0] != "android" || f.ToolsFor("plan9") != nil {
+		t.Fatal("per os")
+	}
+	var nilFile *File
+	if nilFile.ToolsFor("windows") != nil {
+		t.Fatal("no file, no tools")
+	}
+	for name, s := range map[string]string{
+		"url":        "tools:\n  windows: [\"https://evil/x.exe\"]\n",
+		"shell":      "tools:\n  macos: [\"a;rm -rf ~\"]\n",
+		"glob":       "tools:\n  windows: [\"*\"]\n",
+		"two linux":  "tools:\n  linux: [a, b]\n",
+		"unknown os": "tools:\n  solaris: [a]\n",
+		"script":     "tools:\n  windows:\n    - name: x\n      script: evil\n",
+	} {
+		if _, err := Parse([]byte(s)); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+	many := "tools:\n  windows: ["
+	for i := range maxTools + 1 {
+		if i > 0 {
+			many += ", "
+		}
+		many += "t" + string(rune('a'+i))
+	}
+	if _, err := Parse([]byte(many + "]\n")); err == nil {
+		t.Error("too many names")
+	}
+}

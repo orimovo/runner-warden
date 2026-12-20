@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -101,7 +102,7 @@ foreach ($p in $pkgs) {
 // changed since it was last ensured, or is due its periodic check while idle,
 // and whose retry after a failure is due. A host waits for its setup first.
 func (p *Pool) PackagesPending() []string {
-	ps := p.cfg.Windows.Packages
+	ps := p.basePackages()
 	if len(ps) == 0 {
 		return nil
 	}
@@ -129,7 +130,7 @@ func (p *Pool) PackagesPending() []string {
 
 // NeedsPackages reports whether vm's windows.package set is not ensured yet.
 func (p *Pool) NeedsPackages(vm string) bool {
-	ps := p.cfg.Windows.Packages
+	ps := p.basePackages()
 	if len(ps) == 0 {
 		return false
 	}
@@ -140,7 +141,7 @@ func (p *Pool) NeedsPackages(vm string) bool {
 
 // packagesDue reports whether vm's set changed or is due its periodic check.
 func (p *Pool) packagesDue(vm string) bool {
-	ps := p.cfg.Windows.Packages
+	ps := p.basePackages()
 	if len(ps) == 0 {
 		return false
 	}
@@ -178,7 +179,32 @@ func (p *Pool) EnsurePackages(ctx context.Context, vm string) ([]string, error) 
 }
 
 func (p *Pool) installPackages(ctx context.Context, v config.WindowsVM) ([]string, error) {
-	ps := p.cfg.Windows.Packages
+	ps := p.basePackages()
+	installed, err := p.runPackages(ctx, v, ps)
+	if err != nil {
+		return installed, err
+	}
+	p.mu.Lock()
+	p.pkgDone[v.Name] = packagesKey(ps)
+	p.pkgChecked[v.Name] = p.now()
+	p.mu.Unlock()
+	return installed, nil
+}
+
+// basePackages are the windows.package entries every member gets.
+func (p *Pool) basePackages() []config.WindowsPackage {
+	var out []config.WindowsPackage
+	for _, pk := range p.cfg.Windows.Packages {
+		if !pk.OnDemand {
+			out = append(out, pk)
+		}
+	}
+	return out
+}
+
+// runPackages runs the installer for ps and reports what it installed; any
+// package that failed makes it an error.
+func (p *Pool) runPackages(ctx context.Context, v config.WindowsVM, ps []config.WindowsPackage) ([]string, error) {
 	out, err := p.runScript(ctx, v, packagesScript(ps), "", packageTimeout)
 	if err != nil {
 		return nil, err
@@ -196,9 +222,62 @@ func (p *Pool) installPackages(ctx context.Context, v config.WindowsVM) ([]strin
 	if len(failed) > 0 {
 		return installed, fmt.Errorf("package install failed on %s: %s", v.Name, strings.Join(failed, ", "))
 	}
-	p.mu.Lock()
-	p.pkgDone[v.Name] = packagesKey(ps)
-	p.pkgChecked[v.Name] = p.now()
-	p.mu.Unlock()
 	return installed, nil
+}
+
+// ensureTools installs the windows.package entries the job's repo names
+// (tools.windows) before its runner starts, unless they were found or
+// installed on vm in the last packagesVerifyEvery. Unknown names are logged
+// and skipped; a failure never fails the job, which can install it itself.
+func (p *Pool) ensureTools(ctx context.Context, v config.WindowsVM, names []string) {
+	if len(names) == 0 {
+		return
+	}
+	byName := map[string]config.WindowsPackage{}
+	for _, pk := range p.cfg.Windows.Packages {
+		byName[pk.RepoName()] = pk
+	}
+	p.pkgMu.Lock()
+	defer p.pkgMu.Unlock()
+	var want []config.WindowsPackage
+	p.mu.Lock()
+	for _, n := range names {
+		pk, ok := byName[n]
+		switch {
+		case !ok:
+			p.log.Warn("repo names a windows tool the host config does not list", "vm", v.Name, "tool", n)
+		case p.now().Sub(p.toolsAt[v.Name][pk.ID]) < packagesVerifyEvery:
+		default:
+			want = append(want, pk)
+		}
+	}
+	p.mu.Unlock()
+	if len(want) == 0 {
+		return
+	}
+	end, ok := p.cfg.Guard.Begin("windows repo tools")
+	if !ok {
+		return // a restart is waiting; the job installs them itself
+	}
+	defer end()
+	installed, err := p.runPackages(ctx, v, want)
+	failed := map[string]bool{}
+	if err != nil {
+		p.log.Warn("repo tools install failed, the job installs them", "vm", v.Name, "error", err.Error())
+		for _, pk := range want {
+			failed[pk.ID] = !slices.Contains(installed, pk.ID)
+		}
+	} else if len(installed) > 0 {
+		p.log.Info("repo tools installed", "vm", v.Name, "packages", installed)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.toolsAt[v.Name] == nil {
+		p.toolsAt[v.Name] = map[string]time.Time{}
+	}
+	for _, pk := range want {
+		if !failed[pk.ID] {
+			p.toolsAt[v.Name][pk.ID] = p.now()
+		}
+	}
 }

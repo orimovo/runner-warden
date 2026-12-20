@@ -213,6 +213,7 @@ func runDaemon(ctx context.Context, inst string) error {
 				if err != nil {
 					return nil, nil, err
 				}
+				p.SetGuard(opGuard)
 				bs[core.Windows] = p
 				win = p
 			}
@@ -347,7 +348,7 @@ func newMacHosts(cfg *config.Config, hostID string, guard core.OpGuard, log *slo
 		hosts = append(hosts, tartvm.New(tartvm.Config{
 			Name: h.Name, VM: h.VM, Tart: h.Tart, GuestUID: h.GuestUID,
 			Instance: cfg.Instance, Prefix: cfg.Prefix, HostID: hostID, RunnerVersion: cfg.MacOS.RunnerVersion,
-			Setup: cfg.MacOS.Setup, Guard: guard,
+			Setup: cfg.MacOS.Setup, Packages: cfg.MacOS.Packages, Guard: guard,
 			Cmd: winvm.NewSSHCommander(winvm.SSHConfig{
 				Addr: h.SSHAddr(), User: h.SSHUser, Signer: signer,
 				KnownHosts: filepath.Join(cfg.StateDir, "macos", h.Name, "known_hosts"),
