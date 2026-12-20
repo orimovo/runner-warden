@@ -91,13 +91,13 @@ func prunableCache(recs []*build.CacheRecord, cutoff time.Time) int64 {
 			return
 		}
 		held[id] = true
-		for _, p := range cacheParents(r) {
+		for _, p := range r.Parents {
 			hold(p)
 		}
 	}
 	for _, r := range recs {
 		if r != nil && !old(r) {
-			for _, p := range cacheParents(r) {
+			for _, p := range r.Parents {
 				hold(p)
 			}
 		}
@@ -109,16 +109,6 @@ func prunableCache(recs []*build.CacheRecord, cutoff time.Time) int64 {
 		}
 	}
 	return n
-}
-
-func cacheParents(r *build.CacheRecord) []string {
-	if len(r.Parents) > 0 {
-		return r.Parents
-	}
-	if r.Parent != "" { //nolint:staticcheck // older daemons send only Parent
-		return []string{r.Parent}
-	}
-	return nil
 }
 
 type volCandidate struct {
