@@ -185,8 +185,9 @@ type ToolVersion struct {
 	PinnedBy string    `json:"pinned_by,omitempty"` // repo whose keep_tools pins it; "" for the host config
 }
 
-// TartVM is a VM or cached image on a Mac that runner-warden does not use.
-// It is only reported: deleting one stays a decision for a person.
+// TartVM is a VM or cached image on a Mac. In HostDisk.Unused it is one
+// runner-warden does not use: only a person deletes it (cleanup, or the
+// cloud's Storage page, after typing its name).
 type TartVM struct {
 	Name    string `json:"name"`
 	Source  string `json:"source"` // local, or OCI for a cached image
@@ -215,6 +216,15 @@ type HostDisk struct {
 	Evicted      []ToolVersion `json:"evicted,omitempty"` // removed by the last trim
 	Abandoned    int           `json:"abandoned_removed"` // runner dirs reclaimed since start
 	Unused       []TartVM      `json:"unused_vms,omitempty"`
+	// VMs are the tart VMs runner-warden runs on this Mac (this host's and
+	// its siblings'), as tart lists them.
+	VMs []TartVM `json:"vms,omitempty"`
+	// GuestCaches is what the guest's rebuildable caches (Xcode
+	// DerivedData, simulator caches, Homebrew, SwiftPM, CocoaPods) hold,
+	// and AbandonedBytes the runner dirs left by failed cleanups; -1 not
+	// measured yet.
+	GuestCaches    int64 `json:"guest_caches"`
+	AbandonedBytes int64 `json:"abandoned_bytes"`
 }
 
 // HostCleanup is the outcome of a cleanup run on request on one VM host.
@@ -250,13 +260,64 @@ type CleanupItem struct {
 	Bytes int64  `json:"bytes"` // -1 when it can't be sized beforehand
 	Class string `json:"class"`
 	Name  string `json:"name,omitempty"` // CleanConfirm: what the person types
+	// Detail says, in plain words, where the item is and what deleting it
+	// does.
+	Detail string `json:"detail,omitempty"`
+}
+
+// Storage kinds: what runner-warden keeps on a machine's disk.
+const (
+	UseTartVM       = "tart-vm"            // a tart VM's disk on a Mac
+	UseTartImage    = "tart-image"         // a cached OCI image on a Mac
+	UseToolCache    = "tool-cache"         // a Mac guest's shared tool cache
+	UseGuestCaches  = "guest-caches"       // a Mac guest's rebuildable caches and abandoned runner dirs
+	UseDockerImages = "docker-images"      // Docker images on a Linux host
+	UseBuildCache   = "docker-build-cache" // Docker build cache on a Linux host
+	UseAutoCache    = "auto-cache"         // automatic caches (auto_cache) on a Linux host
+	UseWindowsVM    = "windows-vm"         // a Windows VM's disk and state on its Linux host
+	UseWindowsWork  = "windows-work"       // job folders under windows.work_dir
+)
+
+// StorageUse is one kind of storage runner-warden uses on a machine.
+type StorageUse struct {
+	Kind  string `json:"kind"`
+	Label string `json:"label"` // what it is and where
+	Bytes int64  `json:"bytes"`
+	// Within names the item whose disk holds this one (a guest's tool cache
+	// is inside its VM's disk): it is shown, but not added to the total
+	// again.
+	Within string `json:"within,omitempty"`
+	// Unused marks a tart VM or image runner-warden does not use; it can be
+	// deleted from the cleanup plan once its name is typed.
+	Unused bool `json:"unused,omitempty"`
+}
+
+// UsedBytes is the storage a list of uses takes up, each counted once.
+func UsedBytes(us []StorageUse) int64 {
+	var n int64
+	for _, u := range us {
+		if u.Within == "" && u.Bytes > 0 {
+			n += u.Bytes
+		}
+	}
+	return n
 }
 
 // CleanupHost is one host's cleanup: what could go (a plan) or what went
 // (a run).
 type CleanupHost struct {
-	Host   string        `json:"host"`
-	Kind   string        `json:"kind"` // linux, linux-host, mac, windows
+	Host string `json:"host"`
+	Kind string `json:"kind"` // linux, linux-host, mac, windows
+	// Machine names the computer whose disk Free and Size are: hosts that
+	// are VMs on one Mac share it.
+	Machine string `json:"machine,omitempty"`
+	// Inside names the machine whose disk holds this one's (a Windows VM
+	// on a Linux host): the fleet total counts it there.
+	Inside string `json:"inside,omitempty"`
+	// Usage is what runner-warden keeps on the machine, by kind, and Used
+	// its total (UsedBytes); a plan only.
+	Usage  []StorageUse  `json:"usage,omitempty"`
+	Used   int64         `json:"used,omitempty"`
 	Free   int64         `json:"free"` // bytes free where the items live; -1 unknown
 	Size   int64         `json:"size"`
 	Note   string        `json:"note,omitempty"`

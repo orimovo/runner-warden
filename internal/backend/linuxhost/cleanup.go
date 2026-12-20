@@ -25,9 +25,11 @@ func (h *Host) CleanupPlan(ctx context.Context, unusedFor time.Duration) core.Cl
 	}
 	g := resp.GC
 	ch.Free, ch.Size, ch.Note = g.Free, g.Size, g.Note
-	ch.Items = append(ch.Items,
-		core.CleanupItem{ID: "images", Label: fmt.Sprintf("unused Docker images (%d, untouched for %s)", g.Images, core.AgeText(unusedFor)), Bytes: g.ImageBytes, Class: core.CleanAuto},
-		core.CleanupItem{ID: "build-cache", Label: "Docker build cache untouched for " + core.AgeText(unusedFor), Bytes: g.BuildCacheBytes, Class: core.CleanAuto})
+	ch.Items = DockerItems(g.Images, g.ImageBytes, g.BuildCacheBytes, unusedFor, h.cfg.Name)
+	if g.Totals {
+		ch.Usage = DockerUsage(g.ImagesTotal, g.BuildCacheTotal, h.cfg.Name)
+	}
+	ch.Used = core.UsedBytes(ch.Usage)
 	return ch
 }
 
@@ -71,6 +73,30 @@ func (h *Host) CleanupRun(ctx context.Context, ids []string, unusedFor time.Dura
 		ch.Freed = g.Free - before.GC.Free
 	}
 	return ch
+}
+
+// DockerItems are the cleanup items of a Linux machine's Docker, with what
+// deleting each does.
+func DockerItems(images int, imageBytes, cacheBytes int64, unusedFor time.Duration, machine string) []core.CleanupItem {
+	age := core.AgeText(unusedFor)
+	return []core.CleanupItem{
+		{ID: "images", Label: fmt.Sprintf("unused Docker images (%d, untouched for %s)", images, age), Bytes: imageBytes, Class: core.CleanAuto,
+			Detail: "In Docker's storage on " + machine + ". No container uses them. Deleting them frees the space; a job that needs one pulls or builds it again."},
+		{ID: "build-cache", Label: "Docker build cache untouched for " + age, Bytes: cacheBytes, Class: core.CleanAuto,
+			Detail: "In Docker's storage on " + machine + ". Deleting it frees the space; the next image build redoes those steps."},
+	}
+}
+
+// DockerUsage is what Docker keeps on a Linux machine, as far as known.
+func DockerUsage(images, cache int64, machine string) []core.StorageUse {
+	var us []core.StorageUse
+	if images >= 0 {
+		us = append(us, core.StorageUse{Kind: core.UseDockerImages, Label: "Docker images (Docker's storage on " + machine + ")", Bytes: images})
+	}
+	if cache >= 0 {
+		us = append(us, core.StorageUse{Kind: core.UseBuildCache, Label: "Docker build cache (Docker's storage on " + machine + ")", Bytes: cache})
+	}
+	return us
 }
 
 func errText(err error, otherwise string) string {

@@ -116,7 +116,7 @@ func renderCleanup(out io.Writer, r cleanupView) {
 		fmt.Fprintf(out, "  same Mac as %s: its unused VMs are listed there\n", r.SameMacAs)
 	}
 	for _, v := range r.After.Unused {
-		fmt.Fprintf(out, "  not used (delete by hand if no longer needed): %s %s %s, %s\n", v.Name, v.Source, v.State, size(v.Bytes))
+		fmt.Fprintf(out, "  not used by runner-warden: %s %s %s, %s (delete it with runner-warden cleanup or on the cloud's Storage page)\n", v.Name, v.Source, v.State, size(v.Bytes))
 	}
 	if r.Error != "" {
 		fmt.Fprintf(out, "  error: %s\n", r.Error)

@@ -27,9 +27,14 @@ func (h *Host) CleanupPlan(ctx context.Context) core.CleanupHost {
 		h.listUnusedVMs(ctx)
 		r.After.Unused = h.Disk().Unused
 	}
-	ch := core.CleanupHost{Host: h.cfg.Name, Kind: "mac", Free: r.After.HostFree, Size: r.After.HostSize, DryRun: true, Error: r.Error}
+	ch := core.CleanupHost{Host: h.cfg.Name, Kind: "mac", Machine: h.cfg.Machine, Free: r.After.HostFree, Size: r.After.HostSize, DryRun: true, Error: r.Error}
 	if r.Error != "" {
 		return ch
+	}
+	if busy {
+		// du is read-only: size the caches even while a job runs.
+		h.measureGuestCaches(ctx, nil)
+		r.After.GuestCaches, r.After.AbandonedBytes = h.Disk().GuestCaches, h.Disk().AbandonedBytes
 	}
 	ch.Note = guestNote(r.After)
 	if busy {
@@ -50,20 +55,79 @@ func (h *Host) CleanupPlan(ctx context.Context) core.CleanupHost {
 	if len(extra) > 0 {
 		label += "; " + strings.Join(extra, ", ")
 	}
-	// The caches' own size is only known once they are cleared.
-	bytes := int64(-1)
-	if toolBytes > 0 {
-		bytes = toolBytes
-	}
-	ch.Items = append(ch.Items, core.CleanupItem{ID: "caches", Label: label, Bytes: bytes, Class: core.CleanAuto})
+	ch.Items = append(ch.Items, core.CleanupItem{ID: "caches", Label: label, Bytes: cachesBytes(r.After, toolBytes), Class: core.CleanAuto,
+		Detail: "Inside the " + h.cfg.VM + " VM's disk on " + h.machine() + ". Deleting them frees room in the VM; builds download and rebuild them on their own, a little slower the first time."})
 	for _, v := range r.After.Unused {
-		kind := "Tart VM"
-		if strings.EqualFold(v.Source, "oci") {
-			kind = "image"
-		}
-		ch.Items = append(ch.Items, core.CleanupItem{ID: "vm:" + v.Name, Label: kind + " " + v.Name + " (" + v.Comment + ")", Bytes: v.Bytes, Class: core.CleanConfirm, Name: v.Name})
+		ch.Items = append(ch.Items, core.CleanupItem{ID: "vm:" + v.Name, Label: vmKind(v) + " " + v.Name, Bytes: v.Bytes, Class: core.CleanConfirm, Name: v.Name,
+			Detail: vmDetail(v, h.machine())})
 	}
+	ch.Usage = macUsage(r.After, h.cfg.VM, h.machine())
+	ch.Used = core.UsedBytes(ch.Usage)
 	return ch
+}
+
+// machine is the Mac's name for people: its address, or the host's name.
+func (h *Host) machine() string {
+	if h.cfg.Machine != "" {
+		return h.cfg.Machine
+	}
+	return h.cfg.Name
+}
+
+// cachesBytes is what the caches item frees: the guest's caches, the
+// abandoned runner dirs and the tool versions over target. Parts not
+// measured yet count as nothing; with none measured it is -1.
+func cachesBytes(d core.HostDisk, toolBytes int64) int64 {
+	if d.GuestCaches < 0 && d.AbandonedBytes < 0 && toolBytes == 0 {
+		return -1
+	}
+	return max(d.GuestCaches, 0) + max(d.AbandonedBytes, 0) + toolBytes
+}
+
+func vmKind(v core.TartVM) string {
+	if strings.EqualFold(v.Source, "oci") {
+		return "cached tart image"
+	}
+	return "tart VM"
+}
+
+// vmDetail says where an unused VM or image is and what deleting it does.
+func vmDetail(v core.TartVM, machine string) string {
+	if strings.EqualFold(v.Source, "oci") {
+		return "A downloaded copy in tart's image cache (~/.tart/cache/OCIs) on " + machine +
+			". runner-warden does not use it. Deleting it frees the space; tart downloads it again if a VM is ever cloned from it."
+	}
+	return "A stopped VM in ~/.tart/vms on " + machine + " that runner-warden does not run. Deleting it removes the VM and its disk for good: keep it if you clone runners from it."
+}
+
+// macUsage is what runner-warden keeps on the Mac: its VMs' disks, the
+// unused VMs and images (until a person deletes them) and, inside this
+// host's VM, the tool cache and the rebuildable caches.
+func macUsage(d core.HostDisk, vm, machine string) []core.StorageUse {
+	var us []core.StorageUse
+	for _, v := range d.VMs {
+		role := "runs jobs"
+		if v.Name != vm {
+			role = "runs jobs for another host on this Mac"
+		}
+		us = append(us, core.StorageUse{Kind: core.UseTartVM, Label: "tart VM " + v.Name + " (" + role + ", ~/.tart/vms on " + machine + ")", Bytes: v.Bytes})
+	}
+	for _, v := range d.Unused {
+		kind, where := core.UseTartVM, "stopped, not used by runner-warden, ~/.tart/vms"
+		if strings.EqualFold(v.Source, "oci") {
+			kind, where = core.UseTartImage, "not used by runner-warden, ~/.tart/cache/OCIs"
+		}
+		us = append(us, core.StorageUse{Kind: kind, Label: vmKind(v) + " " + v.Name + " (" + where + ")", Bytes: v.Bytes, Unused: true})
+	}
+	in := "tart VM " + vm
+	if d.ToolCache >= 0 {
+		us = append(us, core.StorageUse{Kind: core.UseToolCache, Label: "guest tool cache (SDKs setup actions install, in " + vm + ")", Bytes: d.ToolCache, Within: in})
+	}
+	if d.GuestCaches >= 0 || d.AbandonedBytes >= 0 {
+		us = append(us, core.StorageUse{Kind: core.UseGuestCaches, Label: "guest caches: Xcode DerivedData, simulators, Homebrew, SwiftPM, CocoaPods, abandoned runner folders (in " + vm + ")",
+			Bytes: max(d.GuestCaches, 0) + max(d.AbandonedBytes, 0), Within: in})
+	}
+	return us
 }
 
 // CleanupRun carries out the picked items. VMs and images go only when

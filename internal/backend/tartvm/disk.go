@@ -301,6 +301,7 @@ func (h *Host) idleCleanup(ctx context.Context, force, rescan bool) {
 	if scan {
 		h.pruneRust(ctx)
 		h.trimTools(ctx, force)
+		h.measureGuestCaches(ctx, nil)
 	}
 	if vms {
 		h.listUnusedVMs(ctx)
@@ -537,22 +538,99 @@ func (h *Host) listUnusedVMs(ctx context.Context) {
 		h.log.Debug("tart list failed", "host", h.cfg.Name, "error", fmt.Sprint(err, " ", tail(errs)))
 		return
 	}
-	unused, err := unusedVMs(out, append([]string{h.cfg.VM}, h.cfg.SiblingVMs...))
+	ours := append([]string{h.cfg.VM}, h.cfg.SiblingVMs...)
+	unused, err := unusedVMs(out, ours)
 	if err != nil {
 		h.log.Debug("tart list unreadable", "host", h.cfg.Name, "error", err.Error())
 		return
 	}
+	used, _ := usedVMs(out, ours)
 	h.stateMu.Lock()
 	defer h.stateMu.Unlock()
 	h.vmsAt = h.cfg.Now()
-	h.disk.Unused = unused
+	h.disk.Unused, h.disk.VMs = unused, used
 	for _, v := range unused {
 		if !h.reported["vm:"+v.Name] {
 			h.reported["vm:"+v.Name] = true
-			h.log.Info("mac host has a tart VM or image runner-warden does not use; delete it by hand if it is no longer needed",
+			h.log.Info("mac host has a tart VM or image runner-warden does not use; delete it from the cloud's Storage page or with runner-warden cleanup if it is no longer needed",
 				"host", h.cfg.Name, "vm", v.Name, "source", v.Source, "bytes", v.Bytes)
 		}
 	}
+}
+
+// usedVMs are the VMs in tart list that runner-warden runs (ours).
+func usedVMs(out string, ours []string) ([]core.TartVM, error) {
+	var es []tartEntry
+	if err := json.Unmarshal([]byte(out), &es); err != nil {
+		return nil, err
+	}
+	var vs []core.TartVM
+	for _, e := range es {
+		if !slices.Contains(ours, e.Name) {
+			continue
+		}
+		v := core.TartVM{Name: e.Name, Source: e.Source, State: e.State}
+		if e.Size != nil {
+			v.Bytes = int64(*e.Size * 1e9)
+		}
+		vs = append(vs, v)
+	}
+	return vs, nil
+}
+
+// guestCacheScript sizes, in KiB, the folders pruneScript empties and the
+// abandoned runner dirs named after it ($R holds the runners dir).
+const guestCacheScript = `H=$(eval echo ~)
+for p in GUEST_CACHE_PATHS; do
+  kb=$(du -sk "$H/$p" 2>/dev/null | cut -f1)
+  printf 'cache\t%s\t%s\n' "$p" "${kb:-0}"
+done
+for d in ABANDONED; do
+  [ -d "$R/$d" ] || continue
+  kb=$(du -sk "$R/$d" 2>/dev/null | cut -f1)
+  printf 'abandoned\t%s\t%s\n' "$d" "${kb:-0}"
+done; true`
+
+// measureGuestCaches sizes the guest's rebuildable caches and the named
+// abandoned runner dirs with du, read-only, so it may run during a job.
+func (h *Host) measureGuestCaches(ctx context.Context, abandoned []string) {
+	var names []string
+	for _, a := range abandoned {
+		if h.valid(a) {
+			names = append(names, a)
+		}
+	}
+	script := strings.NewReplacer("GUEST_CACHE_PATHS", `"`+strings.Join(guestCachePaths, `" "`)+`"`,
+		"ABANDONED", strings.Join(names, " ")).Replace(guestCacheScript)
+	out, err := h.guest(ctx, "R="+h.base()+"/runners\n"+script)
+	if err != nil {
+		h.log.Debug("mac guest cache sizing failed", "host", h.cfg.Name, "error", err.Error())
+		return
+	}
+	caches, dirs := parseGuestCaches(out)
+	h.update(func(d *core.HostDisk) { d.GuestCaches, d.AbandonedBytes = caches, dirs })
+}
+
+// parseGuestCaches reads guestCacheScript's output: the caches' bytes and
+// the abandoned runner dirs' bytes.
+func parseGuestCaches(out string) (caches, abandoned int64) {
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Split(strings.TrimSpace(line), "\t")
+		if len(f) != 3 {
+			continue
+		}
+		kb, err := strconv.ParseInt(f[2], 10, 64)
+		if err != nil || kb < 0 {
+			continue
+		}
+		switch f[0] {
+		case "cache":
+			caches += kb * 1024
+		case "abandoned":
+			abandoned += kb * 1024
+		}
+	}
+	return caches, abandoned
 }
 
 func unusedVMs(out string, ours []string) ([]core.TartVM, error) {
@@ -648,6 +726,9 @@ func (h *Host) CleanupNow(ctx context.Context, dry bool, wait time.Duration) cor
 	h.measureFree(ctx)
 	r.Before = h.Disk()
 	r.Abandoned = h.reconcileDirs(ctx, dry)
+	if dry {
+		h.measureGuestCaches(ctx, r.Abandoned)
+	}
 	if !dry {
 		for _, d := range r.Abandoned {
 			core.CmdLog(ctx, "tart exec %s rm -rf runners/%s  (abandoned runner dir)", h.cfg.VM, d)
@@ -674,6 +755,7 @@ func (h *Host) CleanupNow(ctx context.Context, dry bool, wait time.Duration) cor
 	}
 	if !dry {
 		h.pruneRust(ctx)
+		h.measureGuestCaches(ctx, nil)
 	}
 	tools, err := h.trimToolsDry(ctx, true, dry)
 	if err != nil && r.Error == "" {
