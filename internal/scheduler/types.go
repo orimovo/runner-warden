@@ -220,6 +220,59 @@ type RemoteHost struct {
 	Slots  int     // jobs at once; 0 = no cap (only with Mem set)
 	Mem    int64   // memory budget for its jobs, bytes; 0 = not checked
 	Serves func(core.Target) bool
+	// KeepFree is memory left for the machine's own use; jobs get the rest.
+	KeepFree int64
+	// Size, when set, is the memory and logical CPUs the host's agent last
+	// reported (0 = not known yet). It sizes a host that gives neither Slots
+	// nor Mem, or gives KeepFree, and checks a configured Mem against it.
+	Size func() (mem int64, cpus int)
+}
+
+// autoSlotsUnknown is the slot cap of a self-sizing host until it reports
+// its size: the old fixed default, so an old agent behaves as before.
+const autoSlotsUnknown = 2
+
+// Sizing problems sized reports, for a log line.
+const (
+	sizeKeepFreeTooLarge = "keep_free is not less than the host's memory"
+	sizeBudgetOverMemory = "memory_budget is more than the host's memory less what it keeps free"
+)
+
+// sized fills in Slots and Mem from the host's reported size. The memory
+// jobs may use is its memory less KeepFree (default 15%, at least 2 GiB).
+// A host that sets neither Slots nor Mem, or sets KeepFree, gets that much
+// memory and one slot per logical CPU unless Slots is set; a configured Mem
+// larger than that is cut to it. problem says what was wrong, "" if nothing.
+func (h RemoteHost) sized() (_ RemoteHost, problem string) {
+	if h.Size == nil {
+		return h, ""
+	}
+	auto := h.KeepFree > 0 || (h.Slots == 0 && h.Mem == 0)
+	mem, cpus := h.Size()
+	if mem <= 0 || cpus <= 0 {
+		if auto && h.Slots == 0 {
+			h.Slots = autoSlotsUnknown
+		}
+		return h, ""
+	}
+	reserve := h.KeepFree
+	if reserve >= mem {
+		problem, reserve = sizeKeepFreeTooLarge, 0
+	}
+	if reserve == 0 {
+		reserve = max(2<<30, mem*15/100)
+	}
+	room := max(mem-reserve, mem/4)
+	switch {
+	case auto:
+		h.Mem = room
+		if h.Slots == 0 {
+			h.Slots = cpus
+		}
+	case h.Mem > room:
+		h.Mem, problem = room, sizeBudgetOverMemory
+	}
+	return h, problem
 }
 
 // HostUsage is one remote host's share in Status.
@@ -351,7 +404,17 @@ type JobStatus struct {
 	Pinned   int           `json:"pinned_cores,omitempty"`
 	Age      time.Duration `json:"age"`
 	Phantom  bool          `json:"phantom,omitempty"`
+	// Held says what config cap holds a held job back; "" = it waits for room.
+	Held HeldReason `json:"held,omitempty"`
 }
+
+// HeldReason is a config cap that holds a job back while machines may be free.
+type HeldReason string
+
+const (
+	HeldTargetMax HeldReason = "target_max" // its [[target]] has max runners
+	HeldRuleMax   HeldReason = "rule_max"   // its [[cost]] rule has max_concurrent jobs
+)
 
 // LaneStatus is one lane in Status.
 type LaneStatus struct {

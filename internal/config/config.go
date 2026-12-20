@@ -471,14 +471,18 @@ type LinuxHost struct {
 	// root --".
 	Exec   string `toml:"exec"`
 	Binary string `toml:"binary"` // default /usr/local/bin/runner-warden
-	// MaxConcurrent caps jobs at once; default 2, or no cap when
-	// MemoryBudget is set.
+	// MaxConcurrent caps jobs at once; no cap when MemoryBudget is set. With
+	// neither set the host sizes itself: one job per logical CPU and its
+	// memory less 15% (at least 2 GiB), as its agent reports them.
 	MaxConcurrent int `toml:"max_concurrent"`
 	// MemoryBudget is the memory jobs may use on the host: it takes as many
 	// jobs as fit by their memory cost ([[cost]] mem, else learned peaks,
 	// else default_job_mem, plus runner_overhead). 0 = not checked.
-	MemoryBudget Size     `toml:"memory_budget"`
-	Targets      []string `toml:"targets"` // owners or owner/repo; ["*"] for any
+	MemoryBudget Size `toml:"memory_budget"`
+	// KeepFree is memory runner-warden leaves for the machine's own use: jobs
+	// get the rest of what the host reports. Not with memory_budget.
+	KeepFree Size     `toml:"keep_free"`
+	Targets  []string `toml:"targets"` // owners or owner/repo; ["*"] for any
 }
 
 // SSHAddr is the host's address with the port filled in.
@@ -923,9 +927,6 @@ func (c *Config) ApplyDefaults() {
 		def(&h.SSHUser, "root")
 		def(&h.Exec, "sudo -n")
 		def(&h.Binary, "/usr/local/bin/runner-warden")
-		if h.MaxConcurrent == 0 && h.MemoryBudget == 0 {
-			h.MaxConcurrent = 2
-		}
 	}
 	def(&c.Windows.RunnerDir, `C:\actions-runner`)
 	def(&c.Windows.WorkDir, `C:\rw`)
@@ -1180,6 +1181,12 @@ func (c *Config) Validate() error {
 		}
 		if h.MemoryBudget < 0 {
 			add("linux.host %q: memory_budget must not be negative", h.Name)
+		}
+		if h.KeepFree < 0 {
+			add("linux.host %q: keep_free must not be negative", h.Name)
+		}
+		if h.KeepFree > 0 && h.MemoryBudget > 0 {
+			add("linux.host %q: set keep_free or memory_budget, not both", h.Name)
 		}
 		if !strings.HasPrefix(h.Binary, "/") || strings.ContainsAny(h.Binary, " '\"$`\\") {
 			add("linux.host %q: binary must be an absolute path without spaces or quotes", h.Name)
