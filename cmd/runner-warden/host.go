@@ -66,6 +66,7 @@ func hostAddCmd() *cobra.Command {
 				},
 				restart: func(ctx context.Context) error {
 					unit := "runner-warden@" + inst
+					waitBeforeRestart(ctx, inst, "host added", cmd.OutOrStdout())
 					if out, err := exec.CommandContext(ctx, "systemctl", "restart", unit).CombinedOutput(); err != nil {
 						return fmt.Errorf("restart %s: %w: %s", unit, err, out)
 					}
