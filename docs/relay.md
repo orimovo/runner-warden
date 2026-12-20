@@ -4,6 +4,21 @@ Status: **design only, not built.** Security review done 2026-12-20 (see
 [Security review](#security-review)); its design changes D14–D20 are in this
 doc. The build must ship the [required tests](#required-tests).
 
+⏸ **On hold (2026-12-20, user decision).** Cloud is to be built on
+kscript-lang, not C# KScript, and kscript-lang lacks what the relay needs.
+The runner-warden side waits too.
+
+| Restart condition | Needed for |
+|---|---|
+| kscript-lang release with WebSocket server routes: header middleware that refuses before upgrade, send/close one socket with custom codes, close sockets from an HTTP request, ≥48 KiB text frames, per-socket timers, a test client with headers | Transport, Pairing (D19), Limits, Revocation |
+| kscript-lang Ed25519 verify | machine handshake signatures (D17) |
+| OIDC `auth_time` / `sub` with `prompt=login`, `max_age=0`; 25 s long-poll | D9, D20; key check |
+| runner-warden-cloud migrated to kscript-lang | building the Cloud side |
+
+Then: Cloud side first, then `join` and the relay dialer here, then one real
+machine (ovh-ci-1) with `transport = auto`. Binary frames (D12) are wanted
+but don't block the restart.
+
 Labels: **Agreed** = the user asked for it (2026-12-20). **Proposed** = this
 doc's suggestion, open to change. **Open** = needs a decision.
 
