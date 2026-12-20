@@ -45,9 +45,10 @@ type jobRec struct {
 	unboundAt time.Time // non-zero: GitHub un-assigned it (reassign churn)
 	notBefore time.Time // earliest next start attempt
 	startedAt time.Time
-	phantom   bool // placeholder for a job GitHub assigned that we never heard of
-	rerun     bool // runner lost mid-job; rerun once after completion
-	synthetic bool // id is ours (job id unknown): match events by runner name
+	phantom   bool      // placeholder for a job GitHub assigned that we never heard of
+	recalled  *core.Job // the remembered job this placeholder stands for, if any
+	rerun     bool      // runner lost mid-job; rerun once after completion
+	synthetic bool      // id is ours (job id unknown): match events by runner name
 }
 
 type runnerRec struct {
@@ -133,26 +134,31 @@ type Scheduler struct {
 
 	// sizeWarned is the sizing problem last logged per remote host.
 	sizeWarned map[string]string
+
+	// remembered are jobs an earlier process had waiting, until a placeholder
+	// takes their identity or GitHub reports them again.
+	remembered map[LaneKey][]core.Job
 }
 
 // New builds a Scheduler.
 func New(o Options) *Scheduler {
 	o.defaults()
 	s := &Scheduler{
-		o:       o,
-		log:     logger{o.Log},
-		base:    context.Background(),
-		lanes:   map[LaneKey]*laneRec{},
-		jobs:    map[string]*jobRec{},
-		byAge:   map[string]*jobRec{},
-		ages:    map[string]ageEntry{},
-		runners: map[string]*runnerRec{},
-		byName:  map[string]*runnerRec{},
-		reaps:   map[string]time.Time{},
-		stopped: map[string]time.Time{},
-		done:    map[string]time.Time{},
-		reran:   map[string]bool{},
-		stats:   map[LaneKey]LaneStats{},
+		o:          o,
+		log:        logger{o.Log},
+		base:       context.Background(),
+		lanes:      map[LaneKey]*laneRec{},
+		jobs:       map[string]*jobRec{},
+		byAge:      map[string]*jobRec{},
+		ages:       map[string]ageEntry{},
+		runners:    map[string]*runnerRec{},
+		byName:     map[string]*runnerRec{},
+		reaps:      map[string]time.Time{},
+		stopped:    map[string]time.Time{},
+		done:       map[string]time.Time{},
+		reran:      map[string]bool{},
+		stats:      map[LaneKey]LaneStats{},
+		remembered: map[LaneKey][]core.Job{},
 		led: admission.New(admission.Config{
 			Budget: o.Budget, External: o.ExternalReserved, Cores: o.Cores, ReservedCPUs: o.ReservedCPUs,
 			CPUBudget: o.CPUBudget,
@@ -539,6 +545,7 @@ func (s *Scheduler) Reassigned(key core.ScaleSetKey, lane int, j core.Job) {
 }
 
 func (s *Scheduler) onAssigned(lk LaneKey, j core.Job) {
+	s.forgetRemembered(j.JobID)
 	if s.isDone(j) {
 		return
 	}
@@ -580,6 +587,7 @@ func (s *Scheduler) Started(key core.ScaleSetKey, lane int, j core.Job) {
 }
 
 func (s *Scheduler) onStarted(lk LaneKey, j core.Job) {
+	s.forgetRecalled(j.JobID)
 	if s.isDone(j) {
 		s.log.info("late started event ignored", "job", j.JobID, "runner", j.RunnerName)
 		return
@@ -659,6 +667,7 @@ func (s *Scheduler) Completed(key core.ScaleSetKey, lane int, j core.Job) {
 }
 
 func (s *Scheduler) onCompleted(lk LaneKey, j core.Job) {
+	s.forgetRecalled(j.JobID)
 	rec := s.findJob(j)
 	if j.RunnerName == "" && isCanceled(j.Result) && (rec == nil || rec.phase != pBound) {
 		if rec == nil {
@@ -2011,6 +2020,11 @@ func (s *Scheduler) reconcilePhantoms() {
 			for _, p := range ph {
 				s.dropPhantom(p)
 			}
+			// Only when GitHub has nothing waiting at all: its counts may lag a
+			// job we already know.
+			if l.stats.Assigned <= l.stats.Running {
+				delete(s.remembered, l.key)
+			}
 			continue
 		}
 		if l.deficitSince.IsZero() {
@@ -2031,14 +2045,16 @@ func (s *Scheduler) reconcilePhantoms() {
 			s.seq++
 			id := fmt.Sprintf("phantom-%d", s.seq)
 			r := &jobRec{
-				id: id, lane: l.key, seq: s.seq, phantom: true, cost: s.o.DefaultJobMem, cpu: s.o.DefaultJobCPU,
+				id: id, lane: l.key, seq: s.seq, phantom: true,
 				age: l.deficitSince, ageKey: "phantom|" + id,
 				job: core.Job{JobID: id, Owner: l.key.Target.Owner, Repo: l.key.Target.Repo, Name: "(unknown)", ScaleSet: l.key.ScaleSetKey},
 			}
+			s.recall(r)
+			s.applyRule(r)
 			s.jobs[id] = r
 			s.enqueue(r)
 			ph = append(ph, r)
-			s.log.warn("assigned job unknown; placeholder created", "lane", l.key.Lane, "assigned", l.stats.Assigned, "running", l.stats.Running)
+			s.log.warn("assigned job unknown; placeholder created", "lane", l.key.Lane, "name", r.job.Name, "assigned", l.stats.Assigned, "running", l.stats.Running)
 		}
 	}
 }
@@ -2046,6 +2062,7 @@ func (s *Scheduler) reconcilePhantoms() {
 // dropPhantom removes a placeholder; a runner already started for it stays as
 // a spare that will take the next assigned job.
 func (s *Scheduler) dropPhantom(p *jobRec) {
+	s.giveBack(p)
 	s.forget(p)
 	if rr := p.rr; rr != nil {
 		rr.job, p.rr = nil, nil
@@ -2058,12 +2075,22 @@ func (s *Scheduler) dropPhantom(p *jobRec) {
 func (s *Scheduler) mergePhantom(incoming *jobRec) {
 	var ph *jobRec
 	for _, r := range s.sortedJobs() {
-		if r.phantom && r.lane == incoming.lane && r.phase != pBound && (ph == nil || (ph.rr == nil && r.rr != nil)) {
+		if !r.phantom || r.lane != incoming.lane || r.phase == pBound {
+			continue
+		}
+		if r.recalled != nil && r.recalled.JobID == incoming.id {
+			ph = r
+			break
+		}
+		if ph == nil || (ph.rr == nil && r.rr != nil) {
 			ph = r
 		}
 	}
 	if ph == nil {
 		return
+	}
+	if ph.recalled != nil && ph.recalled.JobID != incoming.id {
+		s.giveBack(ph)
 	}
 	if ph.age.Before(incoming.age) {
 		incoming.age = ph.age

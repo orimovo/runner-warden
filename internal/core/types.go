@@ -69,6 +69,12 @@ type Job struct {
 	ScaleSet    ScaleSetKey
 }
 
+// LaneJob is a job and the lane it was assigned to.
+type LaneJob struct {
+	Lane int
+	Job  Job
+}
+
 // Mount is a host directory exposed to a runner and its job containers.
 type Mount struct {
 	HostPath      string

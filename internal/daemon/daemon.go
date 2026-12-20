@@ -402,6 +402,7 @@ func (d *Daemon) Run(parent context.Context) error {
 		return fail(fmt.Errorf("restore: %w", err))
 	}
 	phaseDone("restore")
+	d.rememberJobs()
 	d.setStarting("")
 	// Runners that died while we were down are removed once jobs flow:
 	// nothing waits on them, and each takes a backend and a GitHub call.
@@ -441,12 +442,30 @@ func (d *Daemon) Run(parent context.Context) error {
 	d.hooks.Close()
 	wg.Wait()
 	d.sched.Wait()
+	d.saveWaitingJobs()
 	if errors.Is(context.Cause(ctx), ErrRestart) {
 		d.log.Info("daemon stopped to restart in place", "reason", context.Cause(ctx).Error())
 		return ErrRestart
 	}
 	d.log.Info("daemon stopped")
 	return nil
+}
+
+// rememberJobs gives the scheduler the jobs that were waiting at shutdown.
+func (d *Daemon) rememberJobs() {
+	jobs, err := d.store.TakeWaitingJobs()
+	if err != nil {
+		d.log.Warn("reading waiting jobs failed", "error", err.Error())
+		return
+	}
+	d.sched.Remember(jobs)
+}
+
+// saveWaitingJobs keeps the waiting jobs for the next start.
+func (d *Daemon) saveWaitingJobs() {
+	if err := d.store.SaveWaitingJobs(d.sched.Waiting()); err != nil {
+		d.log.Warn("saving waiting jobs failed", "error", err.Error())
+	}
 }
 
 // setStarting records what the daemon is doing before it takes jobs; ""
