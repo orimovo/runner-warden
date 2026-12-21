@@ -155,6 +155,7 @@ address = "pc.example.ts.net"    # host or host:port (default 22)
 ssh_user = "me"                  # an administrator; default windows.ssh_user
 task_logon = "S4U"               # default S4U: runs whether or not anyone is signed in
 max_concurrent = 2               # jobs at once (default 1), each with its own runner install and TEMP
+cpus = 8                         # logical CPUs its jobs may use, all together (default: every CPU)
 targets = ["my-org"]
 
 [[shared_machine]]               # one PC behind several host entries (here a Windows host + its WSL distro)
@@ -186,6 +187,7 @@ A `[[windows.host]]` runs Windows jobs on another machine, like a VM that is alw
 | Routing | Running local VMs with room first, then the host with the most free slots (config order on a tie). A host that does not answer over SSH is skipped and re-checked every minute; a job whose start finds it unreachable is retried on another machine |
 | Budget | Uses none of this host's memory or CPU and no `max_concurrent` licence |
 | Per job | Ephemeral JIT runner, work dir and its own TEMP wiped, tool cache kept at `<work_dir>\_tool`. With `max_concurrent` > 1 each slot has its own runner install (`<runner_dir>-s<n>`); jobs never sweep each other, and the signed-in user's TEMP is never touched |
+| CPU limit | `cpus = 8` keeps the host's jobs, all of them together, on 8 logical CPUs: the efficiency cores first, where the CPU has them, then the last ones, so a PC someone uses stays cooler and responsive. Jobs also get `CARGO_BUILD_JOBS` and `NEXTEST_TEST_THREADS` set to it, so Rust builds do not start more work than fits; a workflow can override those, not the CPUs. No effect when the machine has no more CPUs than that. Applies to jobs started after the change. A WSL host on the same PC is not covered: set `processors` in its `.wslconfig` |
 | Limits | The machine must stay on and reachable; runner-warden cannot restart it. Hang detection reads whole-machine CPU and the runner logs |
 
 ## Linking machines
