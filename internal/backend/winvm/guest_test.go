@@ -14,7 +14,7 @@ func TestToolCacheOutlivesTheJob(t *testing.T) {
 	if !strings.Contains(j.taskCmd(), `set "RUNNER_TOOL_CACHE=`+tc+`"`) {
 		t.Fatal("runner does not get the persistent tool cache")
 	}
-	if !strings.Contains(startJobScript(j, "Interactive", false), tc) {
+	if !strings.Contains(startJobScript(j, "Interactive", false, 0), tc) {
 		t.Fatal("tool cache dir is not created before the job")
 	}
 	if strings.Contains(cleanupScript(j, true), tc) {
@@ -50,7 +50,7 @@ func TestKeptWorkFolderOutlivesTheJob(t *testing.T) {
 	if a.WorkFolder() == a.ToolCache() {
 		t.Fatal("the work folder and the tool cache share a dir")
 	}
-	if !strings.Contains(startJobScript(a, "Interactive", false), a.WorkFolder()) {
+	if !strings.Contains(startJobScript(a, "Interactive", false, 0), a.WorkFolder()) {
 		t.Fatal("kept work folder is not created before the job")
 	}
 	// Cleanup names the folder only to find stray processes, never to remove it.

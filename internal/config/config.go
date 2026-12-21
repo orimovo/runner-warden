@@ -567,6 +567,9 @@ type WindowsHost struct {
 	// MaxConcurrent is how many jobs run on the host at once (default 1),
 	// each with its own runner install and work dir.
 	MaxConcurrent int `toml:"max_concurrent"`
+	// CPUs is how many logical CPUs the host's jobs may use, all of them
+	// together. 0 = every CPU.
+	CPUs int `toml:"cpus"`
 }
 
 // SSHAddr is the host's address with the port filled in.
@@ -578,13 +581,13 @@ func (h WindowsHost) SSHAddr() string {
 }
 
 // Members returns every VM and host as WindowsVMs, VMs first. A host has
-// Remote set and no container, memory or CPUs.
+// Remote set and no container or memory; its CPUs limit what its jobs use.
 func (w Windows) Members() []WindowsVM {
 	out := append([]WindowsVM(nil), w.VMs...)
 	for _, h := range w.Hosts {
 		out = append(out, WindowsVM{
 			Name: h.Name, Targets: h.Targets, Remote: h.SSHAddr(),
-			SSHUser: h.SSHUser, TaskLogon: h.TaskLogon, Slots: max(h.MaxConcurrent, 1),
+			SSHUser: h.SSHUser, TaskLogon: h.TaskLogon, Slots: max(h.MaxConcurrent, 1), CPUs: h.CPUs,
 		})
 	}
 	return out
@@ -1191,6 +1194,9 @@ func (c *Config) Validate() error {
 		}
 		if h.MaxConcurrent < 0 || h.MaxConcurrent > 16 {
 			add("windows.host %q: max_concurrent must be 1-16", h.Name)
+		}
+		if h.CPUs < 0 || h.CPUs > 64 {
+			add("windows.host %q: cpus must be 1-64 (0 = no limit)", h.Name)
 		}
 		if h.TaskLogon != "" && h.TaskLogon != "Interactive" && h.TaskLogon != "S4U" {
 			add("windows.host %q: task_logon must be Interactive or S4U", h.Name)

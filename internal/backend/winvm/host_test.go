@@ -360,3 +360,35 @@ func TestDirectPackagesScriptAndKey(t *testing.T) {
 		t.Fatal("a new digest must re-check the members")
 	}
 }
+
+func TestHostCPULimitReachesTheJob(t *testing.T) {
+	f := newHostFixture(t)
+	f.setUp("pc", time.Now())
+	v := f.pool.vms["pc"]
+	v.CPUs = 6
+	f.pool.vms["pc"] = v
+	started := map[string]bool{}
+	f.ex.handler = func(s, _ string) (string, string, int, error) {
+		for vm, cpus := range map[string]int{"pc": 6, "a": 0} {
+			j := f.pool.paths("rw-h1-" + vm)
+			if strings.Contains(s, cpuLimitSnippet(j.Cmd(), cpus)) {
+				started[vm] = true
+			}
+		}
+		return "rw-ready", "", 0, nil
+	}
+	if _, err := f.pool.Start(context.Background(), spec("rw-h1-pc", "pc")); err != nil {
+		t.Fatal(err)
+	}
+	if !started["pc"] {
+		t.Fatal("the host's jobs start without its cpu limit")
+	}
+	// A VM's cpus size its container; its jobs may use all of them.
+	f.setUp("a", time.Now())
+	if _, err := f.pool.Start(context.Background(), spec("rw-h1-a", "a")); err != nil {
+		t.Fatal(err)
+	}
+	if !started["a"] {
+		t.Fatal("a VM's jobs are limited inside the VM")
+	}
+}

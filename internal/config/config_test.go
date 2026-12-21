@@ -4,6 +4,7 @@ import (
 	"github.com/orimovo/runner-warden/internal/core"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -140,6 +141,19 @@ func TestWindowsHostsOnly(t *testing.T) {
 	}
 	if (WindowsHost{Address: "10.0.0.5"}).SSHAddr() != "10.0.0.5:22" {
 		t.Fatal("default port")
+	}
+}
+
+func TestWindowsHostCPULimit(t *testing.T) {
+	for v, ok := range map[string]bool{"0": true, "1": true, "64": true, "65": false, "-1": false} {
+		s := strings.Replace(hostsOnly, "address=", "cpus="+v+"\naddress=", 1)
+		c, err := Load(write(t, s))
+		if (err == nil) != ok {
+			t.Errorf("cpus %s: err = %v", v, err)
+		}
+		if ok && err == nil && strconv.Itoa(c.Windows.Members()[0].CPUs) != v {
+			t.Errorf("cpus %s: member has %d", v, c.Windows.Members()[0].CPUs)
+		}
 	}
 }
 

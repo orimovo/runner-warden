@@ -158,7 +158,11 @@ func (p *Pool) Start(ctx context.Context, spec core.RunnerSpec) (core.Handle, er
 		_ = p.saveStateLocked(vm)
 		p.mu.Unlock()
 	}
-	if _, err := p.runScript(ctx, v, startJobScript(p.paths(spec.Name), p.taskLogon(v), v.JobSlots() > 1), spec.JITConfig, startTimeout); err != nil {
+	cpus := 0 // a VM has its CPUs from its container
+	if v.IsRemote() {
+		cpus = v.CPUs
+	}
+	if _, err := p.runScript(ctx, v, startJobScript(p.paths(spec.Name), p.taskLogon(v), v.JobSlots() > 1, cpus), spec.JITConfig, startTimeout); err != nil {
 		return fail(err)
 	}
 	return core.Handle{RunnerName: spec.Name, BackendID: vm, StartedAt: rec.StartedAt}, nil
