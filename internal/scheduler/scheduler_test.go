@@ -915,6 +915,23 @@ func TestMacJobsRunOnlyOnMacHosts(t *testing.T) {
 	}
 }
 
+func TestMacHostRunsJobsUpToItsSlots(t *testing.T) {
+	lane := func(i int) LaneKey {
+		return LaneKey{core.ScaleSetKey{Target: core.Target{Owner: "a"}, OS: core.MacOS}, i}
+	}
+	h := newHarness(t, func(o *Options) {
+		o.Lanes = append(o.Lanes, lane(1), lane(2), lane(3))
+		o.HostsOnly = map[core.OS]bool{core.MacOS: true}
+		o.LinuxHosts = []RemoteHost{{Name: "mac", OS: core.MacOS, Slots: 2}}
+	})
+	for i, want := range []bool{true, true, false} {
+		j := h.assign(lane(i+1), h.job("a", "ios"+string(rune('1'+i))))
+		if _, ok := h.startsFor(j.JobID); ok != want {
+			t.Fatalf("job %d of 2 slots: started=%v", i+1, ok)
+		}
+	}
+}
+
 func TestJobPinnedToMachine(t *testing.T) {
 	h := newHarness(t, func(o *Options) {
 		o.Costs = []admission.Rule{

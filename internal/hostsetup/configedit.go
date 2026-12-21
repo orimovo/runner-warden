@@ -43,7 +43,7 @@ type Host struct {
 	Address       string
 	SSHUser       string
 	Targets       []string
-	MaxConcurrent int    // linux, wsl, windows
+	MaxConcurrent int    // 0 = leave it out
 	MemoryBudget  int64  // linux, wsl; 0 = not checked
 	Exec          string // linux, wsl
 	VM            string // macos

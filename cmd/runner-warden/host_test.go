@@ -79,8 +79,8 @@ func newWizard(t *testing.T, in string, f hostAddFlags, m *fakeMachine) (*hostWi
 func TestWizardLinksAMac(t *testing.T) {
 	m := &fakeMachine{}
 	// kind 4 (macos), address, user, name (default), Enter after the key step,
-	// targets (default), confirm.
-	w, out, restarted := newWizard(t, "4\nmac.tail\nme\n\n\n\n\n", hostAddFlags{tart: "/opt/homebrew/bin/tart"}, m)
+	// targets (default), jobs at once, confirm.
+	w, out, restarted := newWizard(t, "4\nmac.tail\nme\n\n\n\n2\n\n", hostAddFlags{tart: "/opt/homebrew/bin/tart"}, m)
 	if err := w.run(context.Background()); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -92,7 +92,7 @@ func TestWizardLinksAMac(t *testing.T) {
 		t.Fatalf("%+v", c.MacOS)
 	}
 	h := c.MacOS.Hosts[0]
-	if h.Name != "mac" || h.VM != "runner" || h.GuestUID != 502 || h.SSHUser != "me" {
+	if h.Name != "mac" || h.VM != "runner" || h.GuestUID != 502 || h.SSHUser != "me" || h.JobSlots() != 2 {
 		t.Fatalf("%+v", h)
 	}
 	if got := strings.Join(c.Targets[0].OS, ","); got != "linux,macos" {

@@ -658,7 +658,7 @@ const maxMacSetup = 64 << 10
 
 // MacHost is a Mac runner-warden drives over SSH. Its tart VM stays running
 // (keep it up with a launchd agent); each job gets a fresh JIT runner inside
-// it, one at a time, started as a launchd job in the guest's GUI session.
+// it, started as a launchd job in the guest's GUI session.
 type MacHost struct {
 	Name     string   `toml:"name"`
 	Address  string   `toml:"address"`   // host or host:port (default port 22)
@@ -667,6 +667,9 @@ type MacHost struct {
 	Tart     string   `toml:"tart"`      // default /opt/homebrew/bin/tart
 	GuestUID int      `toml:"guest_uid"` // the guest user's uid; default 501
 	Targets  []string `toml:"targets"`   // owners or owner/repo; ["*"] for any
+	// MaxConcurrent is how many jobs run in the VM at once (default 1). They
+	// share the guest user's home, login keychain and tool cache.
+	MaxConcurrent int `toml:"max_concurrent"`
 
 	// ToolCacheMax is the budget of the guest's shared tool cache (_tool):
 	// once it is exceeded, the least recently used tool versions are removed
@@ -692,6 +695,9 @@ func (h MacHost) SSHAddr() string {
 	}
 	return net.JoinHostPort(h.Address, "22")
 }
+
+// JobSlots is how many jobs the host runs at once.
+func (h MacHost) JobSlots() int { return max(h.MaxConcurrent, 1) }
 
 // Serves reports whether the host may run jobs for a target.
 func (h MacHost) Serves(t core.Target) bool { return WindowsVM{Targets: h.Targets}.Serves(t) }
@@ -1331,6 +1337,9 @@ func (c *Config) Validate() error {
 		}
 		if len(h.Targets) == 0 {
 			add("macos.host %q: set targets (owners or owner/repo; [\"*\"] for any)", h.Name)
+		}
+		if h.MaxConcurrent < 0 || h.MaxConcurrent > 16 {
+			add("macos.host %q: max_concurrent must be between 1 and 16", h.Name)
 		}
 		if h.ToolCacheMax < 0 || h.ToolCacheTarget < 0 || h.ToolCacheTarget > h.ToolCacheMax {
 			add("macos.host %q: tool_cache_target must be between 0 and tool_cache_max", h.Name)

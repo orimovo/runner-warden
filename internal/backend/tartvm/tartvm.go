@@ -40,6 +40,7 @@ type Config struct {
 	VM       string // tart VM name
 	Tart     string // tart binary on the Mac
 	GuestUID int    // guest user owning the GUI session
+	Slots    int    // jobs at once in the VM; under 1 means 1
 	Instance string
 	Prefix   string
 	HostID   string
@@ -293,7 +294,7 @@ func (h *Host) runnerVersion(ctx context.Context) (string, error) {
 }
 
 // Caps implements core.Backend.
-func (h *Host) Caps() core.Caps { return core.Caps{OS: core.MacOS, MaxConcurrent: 1} }
+func (h *Host) Caps() core.Caps { return core.Caps{OS: core.MacOS, MaxConcurrent: max(h.cfg.Slots, 1)} }
 
 // Prepare implements core.Backend.
 func (h *Host) Prepare(ctx context.Context) error { return h.Probe(ctx) }
@@ -327,7 +328,11 @@ func (h *Host) Start(ctx context.Context, spec core.RunnerSpec) (core.Handle, er
 	h.ensurePackages(ctx, spec.Tools)
 	h.ensureRust(ctx, spec.Rust)                 // after setup and packages, which may install rustup
 	esc := strings.ReplaceAll(runCmd, "$", `\$`) // the heredoc expands only $D
-	script := strings.Replace(pruneScript, "PRUNE_KB", strconv.Itoa(pruneBelowKB), 1) + h.pinScript(spec.KeepTools) + `set -e
+	prune := ""
+	if h.idle() { // another job may be building from these caches
+		prune = strings.Replace(pruneScript, "PRUNE_KB", strconv.Itoa(pruneBelowKB), 1)
+	}
+	script := prune + h.pinScript(spec.KeepTools) + `set -e
 D=` + h.dir(spec.Name) + `
 TOOLS=` + h.tools() + `
 ` + jobPathScript + `mkdir -p "$(dirname "$D")" "$TOOLS" && rm -rf "$D"
@@ -375,8 +380,39 @@ func (h *Host) Console(ctx context.Context, hd core.Handle) ([]console.File, err
 	return console.Split([]byte(out)), nil
 }
 
-// Stats implements core.Backend: the runner's launchd state, and whole-guest
-// CPU and memory (the VM runs one job).
+// guestUsage sets cpu (seconds) and mem (bytes) to the whole guest's: with one
+// job at a time that also counts what it runs outside its process tree
+// (simulators, build daemons).
+const guestUsage = `cpu=$(ps -A -o time= | awk -F: '{s=0; for(i=1;i<=NF;i++) s=s*60+$i; t+=s} END {printf "%d", t}')
+mem=$(ps -A -o rss= | awk '{t+=$1} END {printf "%d", t*1024}')
+`
+
+// jobUsage sets cpu and mem to one runner's: its launchd job ($pid), every
+// process whose command or environment (-E) names its dir ($dir), and all their
+// descendants. A daemon that left the tree still has the job's GITHUB_WORKSPACE.
+// Whole-guest numbers would let a busy job hide a hung one next to it.
+const jobUsage = `set -- $(ps -A -E -o pid=,ppid=,time=,rss=,command= | awk -v root="$pid" -v dir="$dir" '
+{ n=split($3, p, ":"); s=0; for(i=1;i<=n;i++) s=s*60+p[i]
+  up[$1]=$2; cpu[$1]=s; rss[$1]=$4; if ($1==root || index($0, dir)) mine[$1]=1 }
+END { do { more=0; for (x in up) if (!(x in mine) && (up[x] in mine)) { mine[x]=1; more=1 } } while (more)
+  for (x in mine) if (x in up) { c+=cpu[x]; m+=rss[x] }
+  printf "%d %d", c, m*1024 }')
+cpu=${1:-0} mem=${2:-0}
+`
+
+// usageScript sets cpu and mem for a runner's Stats. Runner names are checked
+// by valid, so they are safe in the script.
+func (h *Host) usageScript(runner string) string {
+	if h.cfg.Slots <= 1 {
+		return guestUsage
+	}
+	return `pid=$(launchctl print ` + h.domain() + `/` + h.label(runner) + ` 2>/dev/null | awk '$1=="pid" && $2=="=" {print $3; exit}')
+dir='/runners/` + runner + `/'
+` + jobUsage
+}
+
+// Stats implements core.Backend: the runner's launchd state, and the CPU and
+// memory usageScript counts.
 func (h *Host) Stats(ctx context.Context, hd core.Handle) (core.Usage, error) {
 	u := core.Usage{SampledAt: h.cfg.Now()}
 	if !h.valid(hd.RunnerName) {
@@ -384,9 +420,7 @@ func (h *Host) Stats(ctx context.Context, hd core.Handle) (core.Usage, error) {
 	}
 	out, err := h.guest(ctx, `D=`+h.dir(hd.RunnerName)+`
 a=0; launchctl print `+h.domain()+`/`+h.label(hd.RunnerName)+` 2>/dev/null | grep -q "state = running" && a=1
-cpu=$(ps -A -o time= | awk -F: '{s=0; for(i=1;i<=NF;i++) s=s*60+$i; t+=s} END {printf "%d", t}')
-mem=$(ps -A -o rss= | awk '{t+=$1} END {printf "%d", t*1024}')
-log=$(du -sk "$D/_diag" 2>/dev/null | cut -f1)
+`+h.usageScript(hd.RunnerName)+`log=$(du -sk "$D/_diag" 2>/dev/null | cut -f1)
 echo "alive=$a cpu=$cpu mem=$mem log=${log:-0}"
 `+h.markUsed(`ps -A -o command=`))
 	if err != nil {

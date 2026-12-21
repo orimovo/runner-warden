@@ -202,26 +202,28 @@ func TestMacHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := c.MacOS.Hosts[0]
-	if h.SSHAddr() != "mac.tail:22" || h.Tart != "/opt/homebrew/bin/tart" || h.GuestUID != 501 || !h.Serves(core.Target{Owner: "o"}) {
+	if h.SSHAddr() != "mac.tail:22" || h.Tart != "/opt/homebrew/bin/tart" || h.GuestUID != 501 || h.JobSlots() != 1 || !h.Serves(core.Target{Owner: "o"}) {
 		t.Fatalf("defaults %+v", h)
 	}
 	if h.ToolCacheMax != 0 || h.MinGuestFree != 10<<30 || h.MinHostFree != 20<<30 {
 		t.Fatalf("disk defaults %+v", h)
 	}
-	c, err = Load(write(t, base+"[[macos.host]]\nname=\"mac\"\naddress=\"m\"\nssh_user=\"me\"\nvm=\"v\"\ntargets=[\"o\"]\ntool_cache_max=\"10GiB\"\ntool_cache_pinned=[\"flutter/custom-*\"]\n"))
+	c, err = Load(write(t, base+"[[macos.host]]\nname=\"mac\"\naddress=\"m\"\nssh_user=\"me\"\nvm=\"v\"\ntargets=[\"o\"]\nmax_concurrent=3\ntool_cache_max=\"10GiB\"\ntool_cache_pinned=[\"flutter/custom-*\"]\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h := c.MacOS.Hosts[0]; h.ToolCacheMax != 10<<30 || h.ToolCacheTarget != 8<<30 || h.ToolCachePinned[0] != "flutter/custom-*" {
+	if h := c.MacOS.Hosts[0]; h.ToolCacheMax != 10<<30 || h.ToolCacheTarget != 8<<30 || h.JobSlots() != 3 || h.ToolCachePinned[0] != "flutter/custom-*" {
 		t.Fatalf("tool cache %+v", h)
 	}
 	for name, s := range map[string]string{
-		"target > max": "[[macos.host]]\nname=\"mac\"\naddress=\"m\"\nssh_user=\"me\"\nvm=\"v\"\ntargets=[\"o\"]\ntool_cache_max=\"8GiB\"\ntool_cache_target=\"9GiB\"\n",
-		"bad pin":      "[[macos.host]]\nname=\"mac\"\naddress=\"m\"\nssh_user=\"me\"\nvm=\"v\"\ntargets=[\"o\"]\ntool_cache_pinned=[\"a/b/c\"]\n",
-		"no hosts":     "",
-		"bad vm":       "[[macos.host]]\nname=\"mac\"\naddress=\"m\"\nssh_user=\"me\"\nvm=\"a b\"\ntargets=[\"o\"]\n",
-		"no user":      "[[macos.host]]\nname=\"mac\"\naddress=\"m\"\nvm=\"v\"\ntargets=[\"o\"]\n",
-		"no tgts":      "[[macos.host]]\nname=\"mac\"\naddress=\"m\"\nssh_user=\"me\"\nvm=\"v\"\n",
+		"target > max":  "[[macos.host]]\nname=\"mac\"\naddress=\"m\"\nssh_user=\"me\"\nvm=\"v\"\ntargets=[\"o\"]\ntool_cache_max=\"8GiB\"\ntool_cache_target=\"9GiB\"\n",
+		"negative jobs": "[[macos.host]]\nname=\"mac\"\naddress=\"m\"\nssh_user=\"me\"\nvm=\"v\"\ntargets=[\"o\"]\nmax_concurrent=-1\n",
+		"too many jobs": "[[macos.host]]\nname=\"mac\"\naddress=\"m\"\nssh_user=\"me\"\nvm=\"v\"\ntargets=[\"o\"]\nmax_concurrent=17\n",
+		"bad pin":       "[[macos.host]]\nname=\"mac\"\naddress=\"m\"\nssh_user=\"me\"\nvm=\"v\"\ntargets=[\"o\"]\ntool_cache_pinned=[\"a/b/c\"]\n",
+		"no hosts":      "",
+		"bad vm":        "[[macos.host]]\nname=\"mac\"\naddress=\"m\"\nssh_user=\"me\"\nvm=\"a b\"\ntargets=[\"o\"]\n",
+		"no user":       "[[macos.host]]\nname=\"mac\"\naddress=\"m\"\nvm=\"v\"\ntargets=[\"o\"]\n",
+		"no tgts":       "[[macos.host]]\nname=\"mac\"\naddress=\"m\"\nssh_user=\"me\"\nvm=\"v\"\n",
 	} {
 		if _, err := Load(write(t, base+s)); err == nil {
 			t.Errorf("%s: expected error", name)
