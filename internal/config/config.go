@@ -618,14 +618,20 @@ func (v WindowsVM) IsRemote() bool { return v.Remote != "" }
 // Container is the Docker container name of a VM.
 func (v WindowsVM) Container(instance string) string { return instance + "-win-" + v.Name }
 
-// Serves reports whether the VM may run jobs for a target.
+// Serves reports whether the VM may run jobs for a target. An entry starting
+// with "!" excludes that owner or owner/repo, whatever the other entries say.
 func (v WindowsVM) Serves(t core.Target) bool {
+	serves := false
 	for _, s := range v.Targets {
+		s, not := strings.CutPrefix(s, "!")
 		if s == "*" || s == t.Owner || s == t.String() {
-			return true
+			if not {
+				return false
+			}
+			serves = true
 		}
 	}
-	return false
+	return serves
 }
 
 // MacOS configures macOS runners in tart VMs on separate Macs.

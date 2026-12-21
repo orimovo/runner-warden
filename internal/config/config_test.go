@@ -418,3 +418,24 @@ func TestToolCatalogue(t *testing.T) {
 		}
 	}
 }
+
+func TestTargetExclusion(t *testing.T) {
+	v := WindowsVM{Targets: []string{"o", "!o/big", "p/app"}}
+	for _, tc := range []struct {
+		t    core.Target
+		want bool
+	}{
+		{core.Target{Owner: "o"}, true}, // the org lane
+		{core.Target{Owner: "o", Repo: "small"}, true},
+		{core.Target{Owner: "o", Repo: "big"}, false},
+		{core.Target{Owner: "p", Repo: "app"}, true},
+		{core.Target{Owner: "p", Repo: "other"}, false},
+	} {
+		if got := v.Serves(tc.t); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.t, got, tc.want)
+		}
+	}
+	if (WindowsVM{Targets: []string{"!o/big", "*"}}).Serves(core.Target{Owner: "o", Repo: "big"}) {
+		t.Error("an exclusion wins whatever the order")
+	}
+}

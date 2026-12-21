@@ -186,10 +186,16 @@ func (x *sshExec) dial(ctx context.Context) (*ssh.Client, error) {
 	return ssh.NewClient(c, chans, reqs), nil
 }
 
+// connectError is a failure to open the SSH connection: the command never ran.
+type connectError struct{ err error }
+
+func (e *connectError) Error() string { return e.err.Error() }
+func (e *connectError) Unwrap() error { return e.err }
+
 func (x *sshExec) exec(ctx context.Context, cmd, stdin string) (string, string, int, error) {
 	client, err := x.dial(ctx)
 	if err != nil {
-		return "", "", -1, err
+		return "", "", -1, &connectError{err}
 	}
 	defer func() { _ = client.Close() }()
 	sess, err := client.NewSession()

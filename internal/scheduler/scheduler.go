@@ -255,10 +255,38 @@ func (s *Scheduler) fullReq(r *jobRec) admission.Request {
 // and which. It is decided once, at the grant: later the lane's next job may
 // go elsewhere, which says nothing about the runners already started.
 func (s *Scheduler) remoteVM(lk LaneKey) (string, bool) {
+	return s.pickRemoteVM(lk, func(string) bool { return true })
+}
+
+// pickRemoteVM is remoteVM choosing among the idle Windows hosts allow
+// accepts: the one with the most free slots, the first in config order on a
+// tie. Runners still starting count, as the pool does not know them yet. The
+// name is "" when the job goes to a remote host but allow accepts none.
+func (s *Scheduler) pickRemoteVM(lk LaneKey, allow func(name string) bool) (string, bool) {
 	if !s.vmManaged(lk) || s.o.RemoteVM == nil {
 		return "", false
 	}
-	return s.o.RemoteVM(lk)
+	name, remote := s.o.RemoteVM(lk)
+	if !remote {
+		return name, false
+	}
+	best, most := "", 0
+	for _, h := range s.o.WindowsHosts {
+		if s.o.VMNamed == nil || (h.Serves != nil && !h.Serves(lk.Target)) {
+			continue
+		}
+		free := h.Slots - s.memberLoad(SharedMember{Name: h.Name, OS: core.Windows})
+		if free <= most {
+			continue
+		}
+		if _, _, rem, idle := s.o.VMNamed(h.Name); rem && idle && allow(h.Name) {
+			best, most = h.Name, free
+		}
+	}
+	if best == "" && allow(name) {
+		best = name
+	}
+	return best, true
 }
 
 // goesRemoteVM reports that rec's next grant would go to a remote Windows
@@ -1410,11 +1438,11 @@ func (s *Scheduler) tryGrant(c cand, oldest *admission.Waiter, claimed bool) boo
 	if rec.machine != "" {
 		return s.grantPinned(rec, tok, blocked)
 	}
-	if vm, ok := s.remoteVM(rec.lane); ok { // takes nothing here, like a Linux host
-		// The pool would hand the job to vm; a shared machine that owes its
-		// next slot elsewhere holds the job back rather than send it to a
-		// local VM that StartRunner would not pick.
-		if !s.shareOK(vm) {
+	if vm, ok := s.pickRemoteVM(rec.lane, s.shareOK); ok { // takes nothing here, like a Linux host
+		// A shared machine that owes its next slot elsewhere is passed over;
+		// with no other host the job is held back rather than sent to a local
+		// VM that StartRunner would not pick.
+		if vm == "" {
 			return false
 		}
 		s.led.Force(tok, admission.Request{})

@@ -273,7 +273,7 @@ func New(o Options) (*Daemon, error) {
 			return vm, up && d.win.IsRemote(vm)
 		}
 		for _, h := range c.Windows.Hosts {
-			so.WindowsHosts = append(so.WindowsHosts, scheduler.RemoteHost{Name: h.Name, OS: core.Windows, Slots: max(h.MaxConcurrent, 1)})
+			so.WindowsHosts = append(so.WindowsHosts, scheduler.RemoteHost{Name: h.Name, OS: core.Windows, Slots: max(h.MaxConcurrent, 1), Serves: config.WindowsVM{Targets: h.Targets}.Serves})
 		}
 	}
 	var pools []linuxHosts
