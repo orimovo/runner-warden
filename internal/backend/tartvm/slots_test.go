@@ -3,6 +3,7 @@ package tartvm
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -61,6 +62,53 @@ func TestSharedCachesAreLeftAloneWhileAnotherJobRuns(t *testing.T) {
 	}
 	if err := h.Cleanup(ctx, runnerB); err != nil || len(f.removed) == 0 {
 		t.Fatalf("the last job's cleanup trims: %v %v", err, f.removed)
+	}
+}
+
+// Jobs that can overlap never share a CARGO_HOME; a lone job keeps the guest's.
+func TestOverlappingJobsGetTheirOwnCargoHome(t *testing.T) {
+	h, f := newSlotsHost(t)
+	for _, slots := range []int{1, 2} {
+		h.cfg.Slots = slots
+		if _, err := h.Start(context.Background(), core.RunnerSpec{Name: runnerA, JITConfig: "x"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(f.calls[len(f.calls)-1].stdin, "<key>CARGO_HOME</key>"); got != (slots > 1) {
+			t.Fatalf("%d slots: own cargo home = %v", slots, got)
+		}
+	}
+}
+
+// The script runs for real: what one job deletes from its copy stays in the
+// guest user's, and a guest without a cargo home still gets an empty one.
+func TestCargoHomeIsACopy(t *testing.T) {
+	home := t.TempDir()
+	shared := filepath.Join(home, ".cargo", "bin", "cargo-nextest")
+	run := func(job string) string {
+		t.Helper()
+		d := filepath.Join(home, job)
+		cmd := exec.Command("/bin/sh", "-c", "set -e\nJOBPATH=/usr/bin\n"+cargoHomeScript+`printf %s "$JOBPATH"`)
+		cmd.Env = []string{"HOME=" + home, "D=" + d, "PATH=/usr/bin:/bin"}
+		out, err := cmd.Output()
+		if err != nil || !strings.HasPrefix(string(out), d+"/cargo/bin:") {
+			t.Fatalf("PATH %q: %v", out, err)
+		}
+		return filepath.Join(d, "cargo")
+	}
+	if _, err := os.Stat(run("empty")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(shared), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shared, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(run("job"), "bin", "cargo-nextest")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(shared); err != nil {
+		t.Fatal(err)
 	}
 }
 

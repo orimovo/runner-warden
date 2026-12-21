@@ -307,6 +307,14 @@ func (h *Host) valid(n string) bool { return naming.ValidRunnerName(h.cfg.Prefix
 // is read from a 0600 file and removed before the runner starts.
 const runCmd = `cd "$0" || exit 1; J=$(cat .jit); rm -f .jit; exec ./run.sh --jitconfig "$J"`
 
+// cargoHomeScript gives a job its own CARGO_HOME, a copy (an instant APFS clone)
+// of the guest user's. Jobs clean the one they use: rust-cache deletes its bin
+// before saving, which broke a cargo-nextest another job was running.
+const cargoHomeScript = `mkdir -p "$D/cargo"
+if [ -d "$HOME/.cargo" ]; then cp -Rc "$HOME/.cargo/." "$D/cargo" 2>/dev/null || cp -R "$HOME/.cargo/." "$D/cargo"; fi
+JOBPATH="$D/cargo/bin:$JOBPATH"
+`
+
 // Start implements core.Backend.
 func (h *Host) Start(ctx context.Context, spec core.RunnerSpec) (core.Handle, error) {
 	if !h.valid(spec.Name) || spec.JITConfig == "" || strings.ContainsAny(spec.JITConfig, "'\n") {
@@ -332,12 +340,17 @@ func (h *Host) Start(ctx context.Context, spec core.RunnerSpec) (core.Handle, er
 	if h.idle() { // another job may be building from these caches
 		prune = strings.Replace(pruneScript, "PRUNE_KB", strconv.Itoa(pruneBelowKB), 1)
 	}
+	cargoHome, cargoEnv := "", ""
+	if h.cfg.Slots > 1 {
+		cargoHome = cargoHomeScript
+		cargoEnv = "<key>CARGO_HOME</key><string>$D/cargo</string>\n"
+	}
 	script := prune + h.pinScript(spec.KeepTools) + `set -e
 D=` + h.dir(spec.Name) + `
 TOOLS=` + h.tools() + `
 ` + jobPathScript + `mkdir -p "$(dirname "$D")" "$TOOLS" && rm -rf "$D"
 cp -Rc ` + h.template() + ` "$D" 2>/dev/null || cp -R ` + h.template() + ` "$D"
-umask 077
+` + cargoHome + `umask 077
 printf '%s' '` + spec.JITConfig + `' > "$D/.jit"
 cat > "$D/job.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -349,7 +362,7 @@ cat > "$D/job.plist" <<PLIST
 <key>RUNNER_TOOL_CACHE</key><string>$TOOLS</string>
 <key>AGENT_TOOLSDIRECTORY</key><string>$TOOLS</string>
 <key>PATH</key><string>$JOBPATH</string>
-</dict>
+` + cargoEnv + `</dict>
 <key>ProgramArguments</key><array><string>/bin/sh</string><string>-c</string><string>` + esc + `</string><string>$D</string></array>
 <key>StandardOutPath</key><string>$D/runner.log</string>
 <key>StandardErrorPath</key><string>$D/runner.log</string>
