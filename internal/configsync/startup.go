@@ -33,10 +33,15 @@ func Starting(instance string, log *slog.Logger) {
 
 // Failed is called when the service could not start. With a synced version
 // not yet proven it puts the last good config back and returns true: start
-// again. Otherwise it returns false and the error stands.
+// again. Otherwise it returns false and the error stands: also when the version
+// was applied since this start, so it is not to blame. It stays, and systemd's
+// restart tries it.
 func Failed(instance string, cause error, log *slog.Logger) bool {
 	st, err := LoadStatus(instance)
 	if err != nil || st.Pending == "" {
+		return false
+	}
+	if st.Attempts == 0 { // Starting has not seen it
 		return false
 	}
 	return rollback(instance, st, cause, log)
