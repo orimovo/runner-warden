@@ -149,8 +149,10 @@ type Options struct {
 	// Same rules as VMCost. Nil = pinning to a Windows machine never grants.
 	VMNamed func(name string) (mem int64, up, remote, idle bool)
 	// RemoteVM reports that a Windows lane's next job goes to a separate
-	// machine, which takes none of this host's CPU, and that machine's name.
-	// The grant then names it, so StartRunner must start the runner there.
+	// machine, which takes none of this host's CPU, and one such machine's
+	// name. The scheduler prefers the idle WindowsHosts entry with the most
+	// free slots. The grant names the machine, so StartRunner must start the
+	// runner there.
 	// It runs under the scheduler lock and must not block. Nil = never.
 	RemoteVM func(LaneKey) (name string, remote bool)
 
@@ -158,9 +160,9 @@ type Options struct {
 	// this host's ledger cannot fit them (macOS hosts too, despite the name).
 	// Their runners reserve nothing here.
 	LinuxHosts []RemoteHost
-	// WindowsHosts are the remote Windows hosts ([[windows.host]]), for
-	// Status only: Windows placement goes through VMNamed and RemoteVM.
-	// Slots is the host's max_concurrent.
+	// WindowsHosts are the remote Windows hosts ([[windows.host]]): Status
+	// lists them, and once RemoteVM says a job goes to one, they are the
+	// choices (VMNamed says which are idle). Slots is max_concurrent.
 	WindowsHosts []RemoteHost
 	// HostsOnly lists OSes this machine cannot run: their jobs go to hosts.
 	HostsOnly map[core.OS]bool

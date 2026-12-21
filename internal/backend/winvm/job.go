@@ -133,6 +133,13 @@ func (p *Pool) Start(ctx context.Context, spec core.RunnerSpec) (core.Handle, er
 	}
 
 	fail := func(err error) (core.Handle, error) {
+		// A host that cannot be reached goes down at once, so the retry picks
+		// another machine; StopIdle probes it until it answers again. Nothing
+		// ran in the guest, so Cleanup has nothing to do there.
+		if ce := (*connectError)(nil); v.IsRemote() && ctx.Err() == nil && errors.As(err, &ce) {
+			p.log.Warn("windows host unreachable", "host", vm, "error", err.Error())
+			p.markDown(vm)
+		}
 		_ = p.Cleanup(context.WithoutCancel(ctx), spec.Name)
 		p.dropRunner(spec.Name) // forget even if the guest could not be cleaned
 		return core.Handle{}, fmt.Errorf("start windows runner: %w", err)

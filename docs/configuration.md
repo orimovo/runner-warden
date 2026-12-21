@@ -100,7 +100,7 @@ mem = "8GiB"
 cpus = 8
 disk_size = "96G"
 ssh_port = 2222                  # bound to 127.0.0.1 only
-targets = ["my-org", "me/tool"]  # empty = any Windows target
+targets = ["my-org", "me/tool", "!my-org/big"]  # owners or owner/repo; "!" excludes one; ["*"] = any
 
 [[linux.host]]                   # another Linux machine (or WSL distro) for overflow jobs
 name = "pc-wsl"
@@ -182,7 +182,7 @@ A `[[windows.host]]` runs Windows jobs on another machine, like a VM that is alw
 | Aspect | Behaviour |
 |---|---|
 | Setup | `runner-warden windows host-script <host>` prints PowerShell to run once, elevated, on the machine (OpenSSH Server + runner-warden's key). The service then installs the baseline and runner files by itself once the host answers, and again after a release changes the baseline ([self-setup](#self-setup-and-repair)). A host takes no job until its first setup succeeds. `runner-warden windows host-setup <host> [--script tools.ps1]` still runs it by hand, e.g. with an extra script |
-| Routing | Free local VMs first, then hosts. A host that does not answer over SSH is skipped and re-checked every minute |
+| Routing | Running local VMs with room first, then the host with the most free slots (config order on a tie). A host that does not answer over SSH is skipped and re-checked every minute; a job whose start finds it unreachable is retried on another machine |
 | Budget | Uses none of this host's memory or CPU and no `max_concurrent` licence |
 | Per job | Ephemeral JIT runner, work dir and its own TEMP wiped, tool cache kept at `<work_dir>\_tool`. With `max_concurrent` > 1 each slot has its own runner install (`<runner_dir>-s<n>`); jobs never sweep each other, and the signed-in user's TEMP is never touched |
 | Limits | The machine must stay on and reachable; runner-warden cannot restart it. Hang detection reads whole-machine CPU and the runner logs |
