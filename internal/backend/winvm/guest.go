@@ -119,21 +119,40 @@ foreach ($p in @(Get-RwProcs)) { & taskkill.exe /T /F /PID $p.ProcessId 2>&1 | O
 `
 }
 
+// cpuClassesSnippet sets $cls: each logical CPU's efficiency class, by CPU
+// number. A higher class is a faster core that uses more power. It stays empty
+// when Windows does not say, which makes all CPUs equal.
+const cpuClassesSnippet = `$cls=@{}
+try {
+  Add-Type -Namespace RwNative -Name CpuSets -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool GetSystemCpuSetInformation(byte[] info, int size, out int used, IntPtr process, int flags);'
+  $buf=New-Object byte[] 16384; $used=0
+  if ([RwNative.CpuSets]::GetSystemCpuSetInformation($buf, $buf.Length, [ref]$used, [IntPtr]::Zero, 0)) {
+    # SYSTEM_CPU_SET_INFORMATION: size at 0, group at 12, CPU at 14, class at 18.
+    for ($i=0; $i -lt $used; $i+=[BitConverter]::ToInt32($buf, $i)) { if ([BitConverter]::ToUInt16($buf, $i+12) -eq 0) { $cls[[int]$buf[$i+14]]=[int]$buf[$i+18] } }
+  }
+} catch { $cls=@{} }
+`
+
+// cpuMaskSnippet sets $mask to $cpus of the machine's $have CPUs: the most
+// efficient first (their numbers follow no fixed order), then the last ones, so
+// CPU 0 is used only when nothing else is left in its class.
+const cpuMaskSnippet = `$mask=[uint64]0
+foreach ($c in @(0..($have-1) | Sort-Object @{Expression={[int]$cls[$_]}}, @{Expression={$_}; Descending=$true} | Select-Object -First $cpus)) { $mask=$mask -bor ([uint64]1 -shl $c) }
+`
+
 // cpuLimitSnippet sets $arg (the task's cmd.exe arguments) and $pre (lines put
 // before run-task.cmd's own). With cpus set, the runner starts with an affinity
-// to the machine's last CPUs, which every process of the job inherits. All jobs
-// get the same CPUs, so the limit is for the machine, not per job. The last ones
-// leave CPU 0 to the person using the PC, and are the efficiency cores where a
-// CPU has them. Cargo and nextest size themselves by the machine's CPU count, not
-// by affinity, so they are told the number too. (NUMBER_OF_PROCESSORS cannot be
-// set for a job: its processes see the machine's own value again.)
+// to that many CPUs, which every process of the job inherits. All jobs get the
+// same CPUs, so the limit is for the machine, not per job. Cargo and nextest size
+// themselves by the machine's CPU count, not by affinity, so they are told the
+// number too. (NUMBER_OF_PROCESSORS cannot be set for a job: its processes see
+// the machine's own value again.)
 func cpuLimitSnippet(cmdPath string, cpus int) string {
 	return `$arg='/d /c "' + ` + psq(cmdPath) + ` + '"'; $pre=@()
 $cpus=` + strconv.Itoa(cpus) + `; $have=[Environment]::ProcessorCount
 if ($cpus -gt 0 -and $cpus -lt $have) {
-  $mask=[uint64]0; for ($i=$have-$cpus; $i -lt $have; $i++) { $mask=$mask -bor ([uint64]1 -shl $i) }
-  $arg='/d /c start "" /b /wait /affinity {0:X} cmd.exe {1}' -f $mask, $arg
-  $pre=@('CARGO_BUILD_JOBS','NEXTEST_TEST_THREADS' | ForEach-Object { '@set "' + $_ + '=' + $cpus + '"' })
+` + cpuClassesSnippet + cpuMaskSnippet + `$arg='/d /c start "" /b /wait /affinity {0:X} cmd.exe {1}' -f $mask, $arg
+$pre=@('CARGO_BUILD_JOBS','NEXTEST_TEST_THREADS' | ForEach-Object { '@set "' + $_ + '=' + $cpus + '"' })
 }
 `
 }

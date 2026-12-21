@@ -79,7 +79,35 @@ func TestWindowsStartJobCPULimit(t *testing.T) {
 	}
 }
 
-func runPS(t *testing.T, script, stdin string) {
+// The CPUs chosen where a machine has cores of different classes.
+func TestWindowsStartJobPrefersEfficientCPUs(t *testing.T) {
+	// Intel Core Ultra 9 185H: its efficiency cores are 2-9, 20 and 21.
+	ultra := "0,1,10,11,12,13,14,15,16,17,18,19 | ForEach-Object { $cls[$_]=1 }; 2,3,4,5,6,7,8,9,20,21 | ForEach-Object { $cls[$_]=0 }\n"
+	for name, tc := range map[string]struct {
+		classes    string
+		cpus, have int
+		mask       uint64
+	}{
+		"efficiency cores":          {ultra, 10, 22, 0x3003FC},
+		"some efficiency cores":     {ultra, 3, 22, 0x300200},
+		"and then performance ones": {ultra, 12, 22, 0x3C03FC},
+		"classes unknown":           {"", 2, 8, 0xC0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			script := psPrelude + "$cls=@{}\n" + tc.classes + "$cpus=" + strconv.Itoa(tc.cpus) + "; $have=" + strconv.Itoa(tc.have) + "\n" + cpuMaskSnippet + "[string]$mask\n"
+			if got := strings.TrimSpace(runPS(t, script, "")); got != strconv.FormatUint(tc.mask, 10) {
+				t.Errorf("mask = %s, want %d", got, tc.mask)
+			}
+		})
+	}
+	// The classes come from Windows: every CPU of this machine must have one.
+	out := runPS(t, psPrelude+cpuClassesSnippet+"[string]$cls.Count\n", "")
+	if got := strings.TrimSpace(out); got != strconv.Itoa(runtime.NumCPU()) {
+		t.Errorf("classes for %s CPUs, want %d", got, runtime.NumCPU())
+	}
+}
+
+func runPS(t *testing.T, script, stdin string) string {
 	t.Helper()
 	f := filepath.Join(t.TempDir(), "s.ps1")
 	if err := os.WriteFile(f, []byte(script), 0o600); err != nil {
@@ -89,7 +117,9 @@ func runPS(t *testing.T, script, stdin string) {
 	defer cancel()
 	c := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", f)
 	c.Stdin = strings.NewReader(stdin)
-	if b, err := c.CombinedOutput(); err != nil {
+	b, err := c.CombinedOutput()
+	if err != nil {
 		t.Fatalf("script: %v\n%s", err, b)
 	}
+	return string(b)
 }
