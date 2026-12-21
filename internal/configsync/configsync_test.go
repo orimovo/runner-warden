@@ -286,6 +286,30 @@ func TestFailedStartRollsBack(t *testing.T) {
 	}
 }
 
+// A version applied while the service was still starting with the old config
+// is not blamed for that start failing.
+func TestFailureOfOldConfigKeepsNewVersion(t *testing.T) {
+	e := setup(t)
+	e.link(t)
+	before := read(t, e.live)
+	log := slog.New(slog.DiscardHandler)
+	Starting(inst, log)
+	e.gh.set("ffffffff7", "ci/config.toml", cfgText(e.tok, "20GiB"))
+	e.s.Check(context.Background())
+	if Failed(inst, errors.New("boom"), log) {
+		t.Fatal("rolled back a version that was never started")
+	}
+	st, _ := LoadStatus(inst)
+	if st.Pending != "ffffffff7" || st.Rejected != "" || read(t, e.live) == before {
+		t.Fatalf("new version dropped: %+v", st)
+	}
+	// Once it has had its own start, its failure does roll back.
+	Starting(inst, log)
+	if !Failed(inst, errors.New("boom"), log) || read(t, e.live) != before {
+		t.Fatal("no rollback")
+	}
+}
+
 func TestCrashLoopRollsBack(t *testing.T) {
 	e := setup(t)
 	e.link(t)

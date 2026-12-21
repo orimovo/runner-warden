@@ -380,6 +380,12 @@ func (d *Daemon) Run(parent context.Context) error {
 	fail := func(err error) error {
 		cancel(err)
 		wg.Wait()
+		// A restart asked for during startup cuts it short. That is not a
+		// failed start, which would roll back the config it is for.
+		if errors.Is(context.Cause(ctx), ErrRestart) {
+			d.log.Info("startup stopped to restart in place", "reason", context.Cause(ctx).Error())
+			return ErrRestart
+		}
 		return err
 	}
 	phaseAt := time.Now()
