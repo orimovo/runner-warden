@@ -124,15 +124,16 @@ foreach ($p in @(Get-RwProcs)) { & taskkill.exe /T /F /PID $p.ProcessId 2>&1 | O
 // to the machine's last CPUs, which every process of the job inherits. All jobs
 // get the same CPUs, so the limit is for the machine, not per job. The last ones
 // leave CPU 0 to the person using the PC, and are the efficiency cores where a
-// CPU has them. Build tools size themselves by the machine's CPU count, not by
-// affinity, so they are told the number too.
+// CPU has them. Cargo and nextest size themselves by the machine's CPU count, not
+// by affinity, so they are told the number too. (NUMBER_OF_PROCESSORS cannot be
+// set for a job: its processes see the machine's own value again.)
 func cpuLimitSnippet(cmdPath string, cpus int) string {
 	return `$arg='/d /c "' + ` + psq(cmdPath) + ` + '"'; $pre=@()
 $cpus=` + strconv.Itoa(cpus) + `; $have=[Environment]::ProcessorCount
 if ($cpus -gt 0 -and $cpus -lt $have) {
   $mask=[uint64]0; for ($i=$have-$cpus; $i -lt $have; $i++) { $mask=$mask -bor ([uint64]1 -shl $i) }
   $arg='/d /c start "" /b /wait /affinity {0:X} cmd.exe {1}' -f $mask, $arg
-  $pre=@('NUMBER_OF_PROCESSORS','CARGO_BUILD_JOBS','NEXTEST_TEST_THREADS' | ForEach-Object { '@set "' + $_ + '=' + $cpus + '"' })
+  $pre=@('CARGO_BUILD_JOBS','NEXTEST_TEST_THREADS' | ForEach-Object { '@set "' + $_ + '=' + $cpus + '"' })
 }
 `
 }

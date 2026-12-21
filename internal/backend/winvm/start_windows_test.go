@@ -26,15 +26,14 @@ func TestWindowsStartJobCPULimit(t *testing.T) {
 	all := uint64(1)<<n - 1
 	last := uint64(1) << (n - 1)
 	for name, tc := range map[string]struct {
-		cpus    int
-		mask    uint64
-		cargo   string
-		visible string
+		cpus  int
+		mask  uint64
+		cargo string
 	}{
-		"no limit":          {0, all, "", strconv.Itoa(n)},
-		"last cpu only":     {1, last, "1", "1"},
-		"more than it has":  {n + 1, all, "", strconv.Itoa(n)},
-		"all but the first": {n - 1, all &^ 1, strconv.Itoa(n - 1), strconv.Itoa(n - 1)},
+		"no limit":          {0, all, ""},
+		"last cpu only":     {1, last, "1"},
+		"more than it has":  {n + 1, all, ""},
+		"all but the first": {n - 1, all &^ 1, strconv.Itoa(n - 1)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -44,7 +43,7 @@ func TestWindowsStartJobCPULimit(t *testing.T) {
 				t.Fatal(err)
 			}
 			out := filepath.Join(root, "report.json")
-			probe := `@{Mask=[string][uint64](Get-Process -Id $PID).ProcessorAffinity.ToInt64(); Cargo=[string]$env:CARGO_BUILD_JOBS; Nextest=[string]$env:NEXTEST_TEST_THREADS; Visible=$env:NUMBER_OF_PROCESSORS; Cfg=$env:ACTIONS_RUNNER_INPUT_JITCONFIG} | ConvertTo-Json | Set-Content -Encoding ascii ` + psq(out+".tmp") + `; Move-Item ` + psq(out+".tmp") + ` ` + psq(out)
+			probe := `@{Mask=[string][uint64](Get-Process -Id $PID).ProcessorAffinity.ToInt64(); Cargo=[string]$env:CARGO_BUILD_JOBS; Nextest=[string]$env:NEXTEST_TEST_THREADS; Cfg=$env:ACTIONS_RUNNER_INPUT_JITCONFIG} | ConvertTo-Json | Set-Content -Encoding ascii ` + psq(out+".tmp") + `; Move-Item ` + psq(out+".tmp") + ` ` + psq(out)
 			if err := os.WriteFile(filepath.Join(j.RunnerDir, "probe.ps1"), []byte(probe), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -54,7 +53,7 @@ func TestWindowsStartJobCPULimit(t *testing.T) {
 			t.Cleanup(func() { runPS(t, cleanupScript(j, false), "") })
 			runPS(t, startJobScript(j, "S4U", true, tc.cpus), "jit-value")
 
-			var got struct{ Mask, Cargo, Nextest, Visible, Cfg string }
+			var got struct{ Mask, Cargo, Nextest, Cfg string }
 			for deadline := time.Now().Add(time.Minute); ; time.Sleep(200 * time.Millisecond) {
 				if b, err := os.ReadFile(out); err == nil {
 					if err := json.Unmarshal(b, &got); err != nil {
@@ -70,8 +69,8 @@ func TestWindowsStartJobCPULimit(t *testing.T) {
 			if got.Mask != strconv.FormatUint(tc.mask, 10) {
 				t.Errorf("affinity = %s, want %d", got.Mask, tc.mask)
 			}
-			if got.Cargo != tc.cargo || got.Nextest != tc.cargo || got.Visible != tc.visible {
-				t.Errorf("env = %+v, want %q and %q", got, tc.cargo, tc.visible)
+			if got.Cargo != tc.cargo || got.Nextest != tc.cargo {
+				t.Errorf("env = %+v, want %q", got, tc.cargo)
 			}
 			if got.Cfg != "jit-value" {
 				t.Errorf("jit config = %q", got.Cfg)
