@@ -392,3 +392,43 @@ func TestHostCPULimitReachesTheJob(t *testing.T) {
 		t.Fatal("a VM's jobs are limited inside the VM")
 	}
 }
+
+// Jobs that can overlap never share a CARGO_HOME, and a restarted daemon still
+// removes the one a job had. A lone job keeps the user's.
+func TestOverlappingJobsGetTheirOwnCargoHome(t *testing.T) {
+	ctx := context.Background()
+	f := newHostFixture(t)
+	f.setUp("pc", time.Now())
+	started := func(name string) string {
+		t.Helper()
+		if _, err := f.pool.Start(ctx, spec(name, "pc")); err != nil {
+			t.Fatal(err)
+		}
+		return startJobScript(f.pool.paths(name), f.pool.taskLogon(f.pool.vms["pc"]), true, 0)
+	}
+	const env = `set "CARGO_HOME=`
+	if s := started("rw-h1-0"); strings.Contains(s, env) {
+		t.Fatal("a lone job lost the user's cargo home")
+	}
+	if err := f.pool.Cleanup(ctx, "rw-h1-0"); err != nil {
+		t.Fatal(err)
+	}
+
+	v := f.pool.vms["pc"]
+	v.Slots = 2
+	f.pool.vms["pc"] = v
+	homes := map[string]bool{}
+	for _, name := range []string{"rw-h1-1", "rw-h1-2"} {
+		if s := started(name); !strings.Contains(s, env+f.pool.paths(name).CargoHome()+`"`) || f.ex.count(s) != 1 {
+			t.Fatalf("%s started without its own cargo home", name)
+		}
+		homes[f.pool.paths(name).CargoHome()] = true
+	}
+	if len(homes) != 2 {
+		t.Fatalf("two running jobs share a cargo home: %v", homes)
+	}
+	recs, err := f.pool.loadState("pc")
+	if err != nil || len(recs) != 2 || !recs[0].OwnCargo || !recs[1].OwnCargo {
+		t.Fatalf("saved runners %+v, %v", recs, err)
+	}
+}

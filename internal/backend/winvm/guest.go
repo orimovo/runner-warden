@@ -54,6 +54,7 @@ type jobPaths struct {
 	WorkRoot  string // windows.work_dir
 	KeepWork  bool   // the work folder is the slot's kept one (windows.keep_work)
 	Slot      int    // the runner's job slot on its machine; 0/1 = the first
+	OwnCargo  bool   // the job has its own CARGO_HOME: others may run beside it
 }
 
 func (j jobPaths) Dir() string { return winJoin(j.WorkRoot, j.Runner) }
@@ -80,11 +81,42 @@ func (j jobPaths) Task() string { return TaskName(j.Runner) }
 // on a long-lived runner. One job runs per VM, so nothing shares it at once.
 func (j jobPaths) ToolCache() string { return winJoin(j.WorkRoot, "_tool") }
 
+// CargoHome is the job's own CARGO_HOME, with OwnCargo. Jobs clean the one they
+// use: rust-cache empties its bin and prunes its registry before saving, which
+// deleted the rustc another job was running. It is made for each job and goes
+// with it, but its path is the slot's, not the runner's: rust-cache puts the
+// path in its cache key, and builds in a kept work folder record it.
+func (j jobPaths) CargoHome() string { return slotDir(winJoin(j.WorkRoot, "_cargo"), j.Slot) }
+
+// cargoHomeSnippet makes CargoHome from the SSH user's: the programs (copies,
+// never links, so nothing a job does to one reaches another) and the settings.
+// Not the registry: it is many small files, and the user's goes stale now that
+// jobs no longer fill it, so a job fetches or restores what it needs.
+// RUSTUP_HOME, so the toolchains, stays shared. Without Rust it is empty.
+// Like the user's profile, and unlike work_dir, other accounts cannot read it.
+func (j jobPaths) cargoHomeSnippet() string {
+	if !j.OwnCargo {
+		return ""
+	}
+	return `$cargo=` + psq(j.CargoHome()) + `
+for ($i=0; $i -lt 5 -and (Test-Path -LiteralPath $cargo); $i++) { if ($i) { Start-Sleep 1 }; Remove-Item -LiteralPath $cargo -Recurse -Force -ErrorAction SilentlyContinue }
+if (Test-Path -LiteralPath $cargo) { throw 'the last job''s cargo home is still in use' }
+New-Item -ItemType Directory -Force -Path $cargo | Out-Null
+& icacls.exe $cargo /inheritance:r /grant:r ("$($env:USERNAME):(OI)(CI)(F)") 'SYSTEM:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'cannot protect the cargo home' }
+New-Item -ItemType Directory -Force -Path (Join-Path $cargo 'bin') | Out-Null
+$from=$env:CARGO_HOME
+if (-not $from) { $from=Join-Path $env:USERPROFILE '.cargo' }
+foreach ($f in 'config','config.toml','credentials','credentials.toml','.crates.toml','.crates2.json') { Copy-Item -LiteralPath (Join-Path $from $f) -Destination $cargo -Force -ErrorAction SilentlyContinue }
+Get-ChildItem -LiteralPath (Join-Path $from 'bin') -File -Force -ErrorAction SilentlyContinue | Copy-Item -Destination (Join-Path $cargo 'bin') -Force -ErrorAction SilentlyContinue
+`
+}
+
 // taskCmd is run-task.cmd. The JIT config is read from its file into the
 // runner's own input variable (no command-line length limit, nothing in a
 // process listing) and the file is deleted before the runner starts.
 func (j jobPaths) taskCmd() string {
-	return strings.Join([]string{
+	lines := []string{
 		"@echo off",
 		"setlocal DisableDelayedExpansion",
 		`for /f "usebackq delims=" %%a in ("` + j.Cfg() + `") do set "ACTIONS_RUNNER_INPUT_JITCONFIG=%%a"`,
@@ -98,20 +130,32 @@ func (j jobPaths) taskCmd() string {
 		// `shell: bash` must find Git Bash before WSL's System32\bash.exe,
 		// as on GitHub's hosted images.
 		`if exist "%ProgramFiles%\Git\bin\bash.exe" set "PATH=%ProgramFiles%\Git\bin;%PATH%"`,
-		`cd /d "` + j.RunnerDir + `"`,
-		`call "` + winJoin(j.RunnerDir, "run.cmd") + `" > "` + j.Log() + `" 2>&1`,
-	}, "\n")
+	}
+	if j.OwnCargo {
+		lines = append(lines,
+			`set "CARGO_HOME=`+j.CargoHome()+`"`,
+			`set "PATH=`+winJoin(j.CargoHome(), "bin")+`;%PATH%"`)
+	}
+	return strings.Join(append(lines,
+		`cd /d "`+j.RunnerDir+`"`,
+		`call "`+winJoin(j.RunnerDir, "run.cmd")+`" > "`+j.Log()+`" 2>&1`,
+	), "\n")
 }
 
 // killSnippet ends the task and kills the runner's process trees. Matches the
 // runner's Listener/Worker under the runner dir, and any process whose command
-// line mentions the job dir. $grace seconds are given before the force kill.
+// line mentions the job dir, its work folder or its own CARGO_HOME. $grace
+// seconds are given before the force kill.
 func (j jobPaths) killSnippet(graceSecs int) string {
-	return `$tn=` + psq(j.Task()) + `; $jd=` + psq(j.Dir()) + `; $wf=` + psq(j.WorkFolder()+`\`) + `; $rd=` + psq(j.RunnerDir) + `
+	dirs := []string{psq(j.Dir()), psq(j.WorkFolder() + `\`)}
+	if j.OwnCargo {
+		dirs = append(dirs, psq(j.CargoHome()+`\`))
+	}
+	return `$tn=` + psq(j.Task()) + `; $dirs=@(` + strings.Join(dirs, ",") + `); $rd=` + psq(j.RunnerDir) + `
 Stop-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue
 function Get-RwProcs {
-  Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and (
-    ($_.CommandLine -and ($_.CommandLine.IndexOf($jd,[StringComparison]::OrdinalIgnoreCase) -ge 0 -or $_.CommandLine.IndexOf($wf,[StringComparison]::OrdinalIgnoreCase) -ge 0)) -or
+  Get-CimInstance Win32_Process | Where-Object { $c=$_.CommandLine; $_.ProcessId -ne $PID -and (
+    ($c -and @($dirs | Where-Object { $c.IndexOf($_,[StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count) -or
     ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($rd.TrimEnd('\') + '\',[StringComparison]::OrdinalIgnoreCase) -and @('Runner.Listener.exe','Runner.Worker.exe') -contains $_.Name)) }
 }
 for ($i=0; $i -lt ` + strconv.Itoa(graceSecs) + `; $i++) { if (-not @(Get-RwProcs).Count) { break }; Start-Sleep 1 }
@@ -179,7 +223,7 @@ New-Item -ItemType Directory -Force -Path ` + psq(j.WorkFolder()) + ` | Out-Null
 New-Item -ItemType Directory -Force -Path ` + psq(j.Temp()) + ` | Out-Null
 New-Item -ItemType Directory -Force -Path ` + psq(j.ToolCache()) + ` | Out-Null
 New-Item -ItemType File -Force -Path (Join-Path $dir '.rw-job') | Out-Null
-$cfg=[Console]::In.ReadToEnd().Trim()
+` + j.cargoHomeSnippet() + `$cfg=[Console]::In.ReadToEnd().Trim()
 if (-not $cfg) { throw 'empty jit config' }
 $cf=` + psq(j.Cfg()) + `
 [IO.File]::WriteAllText($cf, $cfg)
@@ -210,11 +254,19 @@ func cleanupScript(j jobPaths, wipeTemp bool) string {
 	if wipeTemp {
 		temp = "Get-ChildItem $env:TEMP -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue\n"
 	}
+	gone := psq(j.Dir())
+	if j.OwnCargo {
+		gone += "," + psq(j.CargoHome())
+	}
 	return "$ErrorActionPreference='Continue'\n" + j.killSnippet(0) + `Unregister-ScheduledTask -TaskName $tn -Confirm:$false -ErrorAction SilentlyContinue
-for ($i=0; $i -lt 5 -and (Test-Path $jd); $i++) { Remove-Item $jd -Recurse -Force -ErrorAction SilentlyContinue; if (Test-Path $jd) { & cmd.exe /d /c ('rd /s /q "' + $jd + '"') 2>&1 | Out-Null }; if (Test-Path $jd) { Start-Sleep 2 } }
+$left=0
+foreach ($d in ` + gone + `) {
+  for ($i=0; $i -lt 5 -and (Test-Path $d); $i++) { Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue; if (Test-Path $d) { & cmd.exe /d /c ('rd /s /q "' + $d + '"') 2>&1 | Out-Null }; if (Test-Path $d) { Start-Sleep 2 } }
+  if (Test-Path $d) { $left=1 }
+}
 ` + temp + `$cut=(Get-Date).AddDays(-7)
 Get-ChildItem (Join-Path $rd '_diag') -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $cut } | Remove-Item -Force -ErrorAction SilentlyContinue
-if (Test-Path $jd) { 'leftover=1' } else { 'leftover=0' }
+"leftover=$left"
 `
 }
 

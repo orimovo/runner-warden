@@ -120,7 +120,7 @@ func (p *Pool) Start(ctx context.Context, spec core.RunnerSpec) (core.Handle, er
 		p.mu.Unlock()
 		return core.Handle{}, ErrBusy
 	}
-	rec.Slot, rec.KeepWork = slot, kept
+	rec.Slot, rec.KeepWork, rec.OwnCargo = slot, kept, v.JobSlots() > 1
 	p.runners[spec.Name] = rec
 	if p.claims[vm] > 0 {
 		p.claims[vm]--
