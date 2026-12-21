@@ -128,8 +128,9 @@ address = "mac.example.ts.net"
 ssh_user = "me"                  # owns the tart VM; key: macos.ssh_key_file (default windows.ssh_key_file)
 vm = "runner-xcode"              # a running tart VM with the guest agent
 targets = ["my-org"]             # add "macos" to the target's os list too
-# The VM persists between jobs. When its disk has under 20 GiB free, each job
-# start first clears Xcode DerivedData/Archives, simulator caches and the
+max_concurrent = 2               # jobs at once in the VM (default 1); size the VM for them (`tart set`)
+# The VM persists between jobs. When its disk has under 20 GiB free, a job
+# start with no other job running first clears Xcode DerivedData/Archives, simulator caches and the
 # Homebrew, SwiftPM and CocoaPods caches.
 tool_cache_max = "10GiB"         # budget for the shared tool cache (_tool); default: none
 tool_cache_target = "8GiB"       # trimmed down to this; default 80% of the max
@@ -244,12 +245,13 @@ A `[[shared_machine]]` divides one PC between the host entries it carries, typic
 
 ## macOS hosts
 
-A `[[macos.host]]` runs macOS jobs in a tart VM on another Mac, one at a time. Workflows use `runs-on: <prefix>-macos`.
+A `[[macos.host]]` runs macOS jobs in a tart VM on another Mac: one at a time, or `max_concurrent` at once. Workflows use `runs-on: <prefix>-macos`.
 
 | Aspect | Behaviour |
 |---|---|
 | Needs | Remote Login on the Mac with runner-warden's public key, tart, and a VM that stays running (e.g. a launchd agent running `tart run <vm> --no-graphics` with `KeepAlive`). The VM needs the tart guest agent (all Cirrus Labs images have it) |
 | Per job | A fresh JIT runner, cloned from a template install in the guest (`~/rw/<instance>/template`, kept at `runner_version`), started as a launchd job in the guest user's GUI session so the login keychain works. Its dir and work dir are removed afterwards; the tool cache (`RUNNER_TOOL_CACHE`, `~/rw/<instance>/_tool`) and caches elsewhere in the guest stay |
+| Several at once | With `max_concurrent` > 1 the jobs share one VM, so give it the CPUs and memory for all of them, and set `min_guest_free` with room for their builds. Each has its own runner and work dir; they share the guest user's home, login keychain, temp folder and simulators, so keep 1 if jobs change those (a default keychain, one simulator). Jobs start one after another, so toolchains and packages are never installed twice at once. An edited `[macos] setup` can run beside running jobs, so let it only add tools. Shared caches are only cleared while no job runs, and CPU and memory are counted per job |
 | Clock | The guest clock is synced when it drifts over 30s (a sleeping Mac leaves it behind, and the runner's token then looks expired) |
 | Budget | Uses none of this host's memory or CPU. Waiting macOS jobs never hold back jobs here |
 | Outages | Probed every minute; a sleeping or unreachable Mac takes no jobs. A stopped VM is started ([self-setup](#self-setup-and-repair)) |

@@ -97,7 +97,7 @@ func hostAddCmd() *cobra.Command {
 	fl.StringVar(&f.distro, "distro", "", "WSL distro (wsl)")
 	fl.StringVar(&f.vm, "vm", "", "tart VM (macos)")
 	fl.StringVar(&f.tart, "tart", "/opt/homebrew/bin/tart", "tart binary on the Mac (macos)")
-	fl.IntVar(&f.jobs, "jobs", -1, "jobs at once (linux, wsl: 0 = as many as fit in --memory-budget, default 2 without one; windows: default 1)")
+	fl.IntVar(&f.jobs, "jobs", -1, "jobs at once (linux, wsl: 0 = as many as fit in --memory-budget, default 2 without one; windows, macos: default 1)")
 	fl.StringVar(&f.memory, "memory-budget", "", "memory jobs may use on the machine, e.g. 28GiB, or none to count jobs only (linux, wsl; default: its RAM minus 2 GiB)")
 	fl.BoolVar(&f.yes, "yes", false, "accept defaults and every fix without asking")
 	fl.BoolVar(&f.noRestart, "no-restart", false, "edit the config only; restart the service yourself")
@@ -344,10 +344,10 @@ func (w *hostWizard) run(ctx context.Context) error {
 		}
 		h.MemoryBudget = budget
 	}
-	if k == hostsetup.KindLinux || k == hostsetup.KindWSL || k == hostsetup.KindWindows {
+	if k == hostsetup.KindLinux || k == hostsetup.KindWSL || k == hostsetup.KindWindows || k == hostsetup.KindMac {
 		def, least, q := 2, 1, "Jobs at once"
 		switch {
-		case k == hostsetup.KindWindows:
+		case k == hostsetup.KindWindows || k == hostsetup.KindMac:
 			def = 1
 		case h.MemoryBudget > 0:
 			def, least, q = 0, 0, "Jobs at once (0 = as many as fit in memory)"

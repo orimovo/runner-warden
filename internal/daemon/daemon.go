@@ -292,7 +292,7 @@ func New(o Options) (*Daemon, error) {
 	if mh, ok := d.backends[core.MacOS].(linuxHosts); ok {
 		pools = append(pools, mh)
 		for _, h := range c.MacOS.Hosts {
-			so.LinuxHosts = append(so.LinuxHosts, scheduler.RemoteHost{Name: h.Name, OS: core.MacOS, Slots: 1, Serves: h.Serves})
+			so.LinuxHosts = append(so.LinuxHosts, scheduler.RemoteHost{Name: h.Name, OS: core.MacOS, Slots: h.JobSlots(), Serves: h.Serves})
 		}
 		so.HostsOnly = map[core.OS]bool{core.MacOS: true}
 	}
