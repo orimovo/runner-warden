@@ -274,15 +274,15 @@ func (p *Pool) vm(name string) (config.WindowsVM, error) {
 func (p *Pool) paths(runner string) jobPaths {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	slot, keep := 0, false
+	slot, keep, cargo := 0, false, false
 	if r := p.runners[runner]; r != nil {
-		slot, keep = r.Slot, r.KeepWork
+		slot, keep, cargo = r.Slot, r.KeepWork, r.OwnCargo
 	} else if h, ok := p.held[runner]; ok {
 		slot, keep = h.Slot, true
 	}
 	return jobPaths{
 		Runner: runner, RunnerDir: slotDir(p.cfg.Windows.RunnerDir, slot),
-		WorkRoot: p.cfg.Windows.WorkDir, KeepWork: keep, Slot: slot,
+		WorkRoot: p.cfg.Windows.WorkDir, KeepWork: keep, Slot: slot, OwnCargo: cargo,
 	}
 }
 

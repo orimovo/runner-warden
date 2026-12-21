@@ -20,6 +20,7 @@ type runnerRec struct {
 	Restarted bool      `json:"restarted,omitempty"` // VM was restarted under it
 	Slot      int       `json:"slot,omitempty"`      // runner install on a multi-job host; 0/1 = windows.runner_dir
 	KeepWork  bool      `json:"keep_work,omitempty"` // its work folder is the slot's kept one
+	OwnCargo  bool      `json:"own_cargo,omitempty"` // it has its own CARGO_HOME (other jobs may run beside it)
 }
 
 type stateFile struct {
