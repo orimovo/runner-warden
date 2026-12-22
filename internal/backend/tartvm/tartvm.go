@@ -3,7 +3,8 @@
 // cloned (APFS clonefile) from a template runner install and started as a
 // launchd job in the guest user's GUI session, so it can use the login
 // keychain. The runner dir, and with it the work dir, is removed after the
-// job; caches elsewhere in the guest stay warm. One job runs at a time.
+// job; caches elsewhere in the guest stay warm. Its path is a job slot's, the
+// same for every job there (slots.go).
 // Between jobs the shared tool cache is kept in budget and free space in the
 // guest and on the Mac is checked (disk.go).
 package tartvm
@@ -346,10 +347,12 @@ func (h *Host) Start(ctx context.Context, spec core.RunnerSpec) (core.Handle, er
 		cargoEnv = "<key>CARGO_HOME</key><string>$D/cargo</string>\n"
 	}
 	script := prune + h.pinScript(spec.KeepTools) + `set -e
-D=` + h.dir(spec.Name) + `
+B=` + h.base() + `
+L=` + h.dir(spec.Name) + `
 TOOLS=` + h.tools() + `
-` + jobPathScript + `mkdir -p "$(dirname "$D")" "$TOOLS" && rm -rf "$D"
-cp -Rc ` + h.template() + ` "$D" 2>/dev/null || cp -R ` + h.template() + ` "$D"
+` + jobPathScript + `mkdir -p "$TOOLS"
+` + takeSlotScript(h.cfg.Slots) + `cp -Rc ` + h.template() + ` "$D" 2>/dev/null || cp -R ` + h.template() + ` "$D"
+ln -s "$D" "$L"
 ` + cargoHome + `umask 077
 printf '%s' '` + spec.JITConfig + `' > "$D/.jit"
 cat > "$D/job.plist" <<PLIST
@@ -419,8 +422,11 @@ func (h *Host) usageScript(runner string) string {
 	if h.cfg.Slots <= 1 {
 		return guestUsage
 	}
-	return `pid=$(launchctl print ` + h.domain() + `/` + h.label(runner) + ` 2>/dev/null | awk '$1=="pid" && $2=="=" {print $3; exit}')
-dir='/runners/` + runner + `/'
+	return `B=` + h.base() + `
+` + slotOf + `pid=$(launchctl print ` + h.domain() + `/` + h.label(runner) + ` 2>/dev/null | awk '$1=="pid" && $2=="=" {print $3; exit}')
+dir=$(slot_of "$D")
+if [ "$dir" = "$D" ]; then dir='/runners/` + runner + `'; fi
+dir="$dir/"
 ` + jobUsage
 }
 
@@ -486,12 +492,14 @@ func (h *Host) Cleanup(ctx context.Context, runner string) error {
 }
 
 // cleanup records the tools the runner's logs name as used, stops its
-// launchd job and removes its dir. The caller holds maint.
+// launchd job, kills what it left running and removes its dir, then its link: a
+// dir that stays keeps its slot. The caller holds maint.
 func (h *Host) cleanup(ctx context.Context, runner string) error {
-	_, err := h.guest(ctx, `D=`+h.dir(runner)+`
-`+h.markUsed(`grep -rhaF "$T/" "$D/_diag" "$D/_work/_temp"`)+`
+	_, err := h.guest(ctx, `B=`+h.base()+`
+D=`+h.dir(runner)+`
+`+slotOf+wipe+h.markUsed(`grep -rhaF "$T/" "$D/_diag" "$D/_work/_temp"`)+`
 launchctl bootout `+h.domain()+`/`+h.label(runner)+` 2>/dev/null
-rm -rf "$D"`)
+wipe "$(slot_of "$D")" && rm -rf "$D"`)
 	return err
 }
 
