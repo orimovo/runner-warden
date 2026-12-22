@@ -467,11 +467,13 @@ func (h *Host) reconcile(ctx context.Context) { h.reconcileDirs(ctx, false) }
 // reconcileDirs removes the abandoned runner dirs (with dry, only lists them)
 // and returns their names.
 func (h *Host) reconcileDirs(ctx context.Context, dry bool) []string {
-	out, err := h.guest(ctx, `cd `+h.base()+`/runners 2>/dev/null || exit 0
+	out, err := h.guest(ctx, `B=`+h.base()+`
+`+slotOf+`cd "$B/runners" 2>/dev/null || exit 0
 now=$(date +%s); P=$(ps -A -o command= 2>/dev/null)
 for d in *; do [ -d "$d" ] || continue
   r=0; launchctl print `+h.domain()+`/rw.`+h.cfg.Instance+`."$d" 2>/dev/null | grep -q "state = running" && r=1
-  case "$P" in *"/runners/$d/"*|*"/runners/$d") r=1;; esac
+  s=$(slot_of "$B/runners/$d")
+  case "$P" in *"/runners/$d/"*|*"/runners/$d"|*"$s/"*) r=1;; esac
   printf 'dir\t%s\t%s\t%s\n' "$d" $((now - $(stat -f %m "$d"))) "$r"
 done; true`)
 	if err != nil {
@@ -587,7 +589,7 @@ for p in GUEST_CACHE_PATHS; do
 done
 for d in ABANDONED; do
   [ -d "$R/$d" ] || continue
-  kb=$(du -sk "$R/$d" 2>/dev/null | cut -f1)
+  kb=$(du -sk "$R/$d/" 2>/dev/null | cut -f1)
   printf 'abandoned\t%s\t%s\n' "$d" "${kb:-0}"
 done; true`
 
