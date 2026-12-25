@@ -19,7 +19,7 @@ jobs:
       code: ${{ steps.c.outputs.code }}
     steps:
       - id: c
-        uses: orimovo/mergify-config/changes@2fd5c3296141f976814fd36b3149636e14b668ad # v1
+        uses: orimovo/mergify-config/changes@88769faf26d917450bf6e481985877c79c1dcda1 # v1
   test:
     needs: changes
     if: needs.changes.outputs.code == 'true'
