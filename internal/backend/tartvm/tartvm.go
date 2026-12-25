@@ -201,6 +201,8 @@ func (h *Host) Probe(ctx context.Context) error {
 	was := h.up.Swap(err == nil)
 	if err != nil {
 		h.repairVM(ctx)
+	} else if _, ok := h.repairs.Get(h.cfg.Name, stepVM); ok {
+		h.repairs.Done(h.cfg.Name, core.MacOS, stepVM, nil) // the guest answers, so an earlier failure is over
 	}
 	if err == nil && h.maint.TryLock() {
 		h.periodic(ctx)
