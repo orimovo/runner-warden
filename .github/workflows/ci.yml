@@ -114,6 +114,6 @@ jobs:
       actions: read
     runs-on: ubuntu-latest
     steps:
-      - uses: orimovo/mergify-config/ci-ok@81697642bc6169369ab4ac3ec1f395bcaed50a54 # v1
+      - uses: orimovo/mergify-config/ci-ok@88769faf26d917450bf6e481985877c79c1dcda1 # v1
         with:
           needs: ${{ toJSON(needs) }}
