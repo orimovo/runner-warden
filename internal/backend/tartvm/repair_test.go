@@ -106,6 +106,27 @@ func TestVMRepairFailures(t *testing.T) {
 	}
 }
 
+// A guest that went silent and answers again clears the failed step, so status
+// stops showing it and a later outage starts with a fresh backoff.
+func TestVMFailureClearsWhenGuestAnswers(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	ctx := context.Background()
+	f := &vmFake{fakeMac: fakeMac{guestAt: now, version: "2.400.0"}, exists: true, running: true}
+	h := newVMHost(t, f, &now)
+	h.cfg.Cmd = silentGuest{f}
+	_ = h.Probe(ctx)
+	if r, _ := h.repairs.Get("mac", stepVM); r.State != core.RepairFailed {
+		t.Fatalf("silent guest: %+v", r)
+	}
+	h.cfg.Cmd = f
+	if err := h.Probe(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := h.repairs.Get("mac", stepVM); r.State != core.RepairOK || r.Error != "" || r.Attempts != 0 {
+		t.Fatalf("guest answers again: %+v", r)
+	}
+}
+
 // silentGuest answers on the Mac but never from the guest.
 type silentGuest struct{ f *vmFake }
 
